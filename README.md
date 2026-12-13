@@ -1,0 +1,56 @@
+# project45 — Triage agent, offline
+
+A small triage agent on Amazon Bedrock (Nova Lite, `eu-north-1`). It reads recorded evidence of
+operations drills, names the root cause and proposes a class of action. It has its own IAM identity
+that can invoke one model and nothing else, read-only replay tools, a policy layer and a schema check,
+and it is measured against a 50-line rule script. CI never calls the model: it replays recordings.
+
+The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase 1 (bootstrap and first model call).
+
+| Path | What |
+|---|---|
+| `bootstrap/` | Terraform, applied once by the owner: IAM role `rl-triage` (`bedrock:InvokeModel` on one model) |
+| `triage-agent/` | Agent, policy, baseline rules, cases, recordings, evaluation *(Phases 2–4)* |
+| `results/agent/` | Evaluation results per date *(Phase 4)* |
+| `docs/adr/` | Architecture decisions |
+| `.github/workflows/` | `terraform.yml` (fmt, validate, test; no AWS) and `triage.yml` *(Phase 5, replay; no AWS)* |
+
+## Bootstrap (owner, once)
+
+Prerequisites: a `[profile tf-admin]` block in `~/.aws/config` with `region` (and `ca_bundle` behind a
+TLS-inspecting proxy), see PLAN.md section 3.
+
+```powershell
+cd bootstrap
+copy terraform.tfvars.example terraform.tfvars   # fill in the principal ARN(s)
+$env:AWS_PROFILE = "tf-admin"
+terraform init
+terraform plan -out tfplan
+terraform apply tfplan
+terraform output -raw aws_config_snippet         # add the printed block to ~/.aws/config
+Remove-Item Env:AWS_PROFILE
+.\verify.ps1                                     # proves rl-triage can do exactly one thing
+```
+
+The bootstrap state stays local and gitignored. Keep `terraform.tfstate` somewhere safe, or re-import if lost.
+
+## First model call
+
+```powershell
+cd triage-agent
+python -m venv ..\.venv
+..\.venv\Scripts\pip install --require-hashes -r requirements.txt
+..\.venv\Scripts\python smoke.py                                  # profile rl-triage, Nova Lite: must print OK
+..\.venv\Scripts\python smoke.py --model amazon.nova-micro-v1:0   # must fail with AccessDeniedException
+```
+
+## Price
+
+`triage-agent/pricing.json` holds the on-demand price of Nova Lite in `eu-north-1`, read from the AWS
+Price List API with its publication date. Refresh it with `..\.venv\Scripts\python pricing.py`
+(any profile that may call `pricing:GetProducts`; `rl-triage` may not).
+
+## Security review
+
+`.claude/agents/public-repo-security.md` is a read-only Claude Code subagent for this public
+repository. Run it before every push and after any change to workflows, `bootstrap/` or recordings.

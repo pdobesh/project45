@@ -1,0 +1,45 @@
+# Terraform working directories and state
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Bootstrap inputs stay on the owner's machine (account ID, principal ARNs)
+bootstrap/terraform.tfvars
+bootstrap/*.auto.tfvars
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local scratch output of trial runs (recordings/ and results/ are committed on purpose)
+triage-agent/.scratch/
+
+# Keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+credentials*
+
+# Local tooling
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

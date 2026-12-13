@@ -1,0 +1,5 @@
+# Runtime dependencies of the triage agent. Compile with:
+#   pip-compile --generate-hashes --strip-extras --output-file requirements.txt requirements.in
+boto3
+jsonschema
+pyyaml
