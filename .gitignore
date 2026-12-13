@@ -11,9 +11,10 @@ override.tf.json
 *_override.tf
 *_override.tf.json
 
-# Bootstrap inputs stay on the owner's machine (account ID, principal ARNs)
+# Bootstrap inputs stay on the owner's machine (account ID, principal ARNs, state bucket name)
 bootstrap/terraform.tfvars
 bootstrap/*.auto.tfvars
+bootstrap/backend.hcl
 
 # Python
 .venv/

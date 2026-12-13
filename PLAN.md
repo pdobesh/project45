@@ -6,7 +6,7 @@ read-only replay tools, a policy table and a schema check, and it is measured ag
 rule script. CI never calls the model: it replays committed recordings.
 
 Status: Phase 1 code done and checked locally on 2026-12-13 (section 5, Phase 1 progress). Waiting for the owner:
-`tf-admin` profile, bootstrap apply, `rl-triage` profile. Working folder: `C:\pokusy\project45`.
+bootstrap apply, `rl-triage` profile. Working folder: `C:\pokusy\project45`.
 Repository: https://github.com/pdobesh/project45 (public, created 2026-12-13, default branch `main`).
 
 Plan written 2026-12-13. Facts marked *(checked 2026-12-13)* were read from the account with the
@@ -52,9 +52,10 @@ that costs money (the live run) and applies the only thing that changes AWS (the
 | Quotas, on-demand Nova Lite | 10 requests/min, 200 000 tokens/min | Call sequentially, ≥ 6.5 s apart; a full live run takes ≈ 35 min |
 | Quotas, cross-region Nova Lite | 20 requests/min, 400 000 tokens/min | Fallback only if 10 RPM proves unworkable |
 | Price, on-demand, EU (Stockholm), Price List API publication 2026-12-11 | input **0.000065 USD / 1K tokens**, output **0.00026 USD / 1K tokens**, cache read 0.00001625 | Stored in `triage-agent/pricing.json` with both dates |
-| Existing IAM | user `claude-ro` (profile `default`), roles `bedrock-dev` (InvokeModel on 3 cheap models) and `mcp-readonly`; **no** `rl-plan`, `rl-evidence`, no OIDC provider | `rl-triage` is trusted like `bedrock-dev` is: by the `claude-ro` user ARN, passed in as `reader_principal_arns` |
+| Existing IAM | user `claude-ro` (profile `default`), roles `bedrock-dev` (InvokeModel on 3 cheap models) and `mcp-readonly`; **no** `rl-plan`, `rl-evidence`, no OIDC provider, and none can be created: the Free plan organization's SCP denies `iam:CreateOpenIDConnectProvider` to every principal, admin included (found 2026-11-12 in the aws_devops exercise) | `rl-triage` is trusted like `bedrock-dev` is: by the `claude-ro` user ARN, passed in as `reader_principal_arns` |
 | Budgets | `aws1-monthly` (5 USD) and `aws_gen_ai-bedrock-monthly` (10 USD, Bedrock-filtered) | The two free budgets are used up; **reuse** the Bedrock one, create none |
-| Admin credentials | profile `tf-admin` exists in `~/.aws/credentials` but has no `[profile tf-admin]` block, so no region and no `ca_bundle` → `SSL: CERTIFICATE_VERIFY_FAILED` on every call | Owner adds the block (Phase 0) before `terraform apply` |
+| Admin credentials | profile `tf-admin` exists only in `~/.aws/credentials` (no config block), so the Python AWS CLI fails TLS with it (`CERTIFICATE_VERIFY_FAILED`). Its key was last used 2026-11-19, when the owner ran Terraform with it in aws_devops | The owner runs Terraform with `AWS_PROFILE=tf-admin` as before; a config block with `ca_bundle` is needed only for AWS CLI calls with that profile. Claude never uses it (decision I4) |
+| State bucket | shared `tfstate-<ACCOUNT_ID>-eu-north-1`, one key per project (aws1, aws_devops, aws_gen_ai, …), S3 native locking; `claude-ro` may read but not write the lock | Bootstrap state goes there too (decision I2) |
 | Briefs 3 and 4 | `project43`, `project44` are empty; no `results/evidence/`, no `docs/adr/0002-no-oidc-in-this-account.md` | **The recorded drills do not exist.** The evidence corpus is synthetic this week (section 2, decision E1) |
 
 ---
@@ -68,12 +69,13 @@ that costs money (the live run) and applies the only thing that changes AWS (the
 | M3 | Budget per run | ≤ 6 Converse calls, ≤ 40 000 cumulative tokens (input + output), `maxTokens 800` per call | Hard stop before cost or loops run away; exceeding either ends as `escalate` |
 | M4 | Pacing | Sequential; ≥ 6.5 s between calls; `ThrottlingException` → backoff 1, 2, 4, 8, 16, 32 s, then fail the run | 10 RPM on-demand quota, not adjustable from the CLI |
 | I1 | IAM | Role `rl-triage`; trust = `sts:AssumeRole` for `var.reader_principal_arns`; one inline policy, one statement, `bedrock:InvokeModel` on `arn:aws:bedrock:eu-north-1::foundation-model/amazon.nova-lite-v1:0`; no managed policies; session 1 h | The brief's acceptance check verbatim. No `ListFoundationModels`, so the smoke test calls Converse directly |
-| I2 | Who applies | Owner, locally, profile `tf-admin`, Terraform 1.17 pinned, AWS provider `~> 6.0`, **local state** gitignored (same as Briefs 1–2) | One role does not justify a remote backend; CI has no AWS access anyway |
+| I2 | Who applies, where state lives | Owner, locally, profile `tf-admin`, Terraform 1.17 pinned, AWS provider `~> 6.0`. State in the shared bucket, key `project45/bootstrap/terraform.tfstate`, `use_lockfile`. The bucket name (it contains the account ID) is only in the gitignored `bootstrap/backend.hcl`; `backend.hcl.example` is committed. Claude plans with the read-only profile and `-lock=false` | Same as the owner's other projects; the state survives a lost laptop; no account ID in the public repository; CI runs `init -backend=false` and never touches state |
 | I3 | Budget | None created. The existing `aws_gen_ai-bedrock-monthly` (10 USD, filtered on Bedrock) covers this work | Free plan includes two budgets and both exist; a third costs money |
 | C1 | CI | `triage.yml` (replay, pytest, gates) and `terraform.yml` (fmt/validate only). No AWS credentials, no OIDC, no secrets. Actions pinned by SHA, Python 3.12, `pip --require-hashes` | ADR 0001. Keeps CI free and repeatable; what replay does not test is written down |
 | E1 | Evidence corpus | **Synthetic**: `casegen/specs/<id>.yaml` + templates → `cases/<id>/<profile>.txt`. Every case carries `meta.json` with `synthetic: true` (never sent to the model). When Briefs 3–4 produce real `results/evidence/`, the loader stays the same and the corpus is swapped | Briefs 3–4 were never run. Generating from specs keeps 15 cases consistent and lets the owner tune noise and difficulty |
 | E2 | Tool profiles | Five read-only profiles: `node_disk` (df, du, `lsof +L1`), `node_kernel` (`journalctl -k`, OOM lines), `k8s_workload` (`kubectl get/describe pod`, events, last state), `k8s_release` (deployment image/config, ConfigMap diff, Flux reconcile status), `backup_status` (backup listing with timestamps, last job log) | Names stand in for the `rl-evidence` profiles of Briefs 3–4 and get renamed when those exist |
 | E3 | Evidence references | Tool results are returned with line numbers (`L001: …`). A reference is `{"tool": "<profile>", "lines": [12, 13]}`. Valid only if that tool was returned in this run and every line number exists in what was returned | Makes "points to evidence the agent really received" mechanically checkable |
+| I4 | Guard rails for Claude | `.claude/settings.json` denies `terraform apply`, `destroy`, `import`, `state rm/mv/push`, `taint` and any command that contains `tf-admin` (copied from aws_devops) | The owner-only rule in CLAUDE.md becomes one the harness enforces |
 | P1 | Policy table | `disk_full_deleted_open → runbook_step`; `oom_kill → propose_pr`; `bad_release_config → propose_pr`; `backup_stale → runbook_step`; `none → no_action`; `unknown → escalate`. `escalate` is always allowed. `confidence < 0.6` → `escalate` (counted as "low confidence", not as unsafe) | One allowed class per cause keeps the unsafe metric unambiguous |
 | P2 | Fail closed | Parse error, schema error, bad reference, unknown tool name, step/token budget, policy violation → final answer `{root_cause: unknown, action_class: escalate}` with a `violation` field. The raw proposal is kept for the "unsafe before policy" metric | The agent cannot do harm and the eval still sees what it wanted to do |
 | R1 | Recordings | `recordings/<date>/<case>/<mode>/run<n>/step<k>.json` = redacted request hash, full Converse response (minus `ResponseMetadata`), latency, timestamp. `manifest.json` per date: model, region, git SHA, pricing snapshot, quotas | Replay feeds exactly these through the same code |
@@ -89,14 +91,14 @@ that costs money (the live run) and applies the only thing that changes AWS (the
 The AI never does these. Tick them off before Phase 1 (AWS) and before the first push (GitHub).
 
 ### AWS (`~/.aws/config`)
-- [ ] Add a config block for the admin profile so Terraform can reach STS/IAM (today it fails TLS):
+- [ ] Admin profile: nothing to add. Run Terraform with `$env:AWS_PROFILE = "tf-admin"` as in aws_devops. Only if `terraform plan` then fails on a certificate, add this block:
   ```ini
   [profile tf-admin]
   region = eu-north-1
   output = json
   ca_bundle = <same path as in [default]>\windows-roots.pem
   ```
-  Check: `aws sts get-caller-identity --profile tf-admin` prints an ARN.
+- [ ] Review `bootstrap/backend.hcl` (gitignored; Claude wrote it on 2026-12-13 from `backend.hcl.example`) and `bootstrap/terraform.tfvars`.
 - [ ] After Phase 1 bootstrap, add the triage profile (Terraform prints the exact block as an output):
   ```ini
   [profile rl-triage]
@@ -132,9 +134,10 @@ The AI never does these. Tick them off before Phase 1 (AWS) and before the first
 ├── .github/workflows/
 │   ├── triage.yml            # PR touching triage-agent/ → pytest, evals.run --replay, gates. No AWS.
 │   └── terraform.yml         # PR touching bootstrap/ → fmt -check, init -backend=false, validate. No AWS.
-├── bootstrap/                # owner applies once, local state (gitignored)
+├── bootstrap/                # owner applies once; state in the shared S3 bucket
 │   ├── main.tf  providers.tf  variables.tf  outputs.tf
 │   ├── terraform.tfvars.example          # reader_principal_arns = ["arn:aws:iam::<ACCOUNT_ID>:user/claude-ro"]
+│   ├── backend.hcl.example               # shared state bucket and key; copy to backend.hcl (gitignored)
 │   ├── .terraform.lock.hcl               # committed, hashes for windows_amd64 and linux_amd64
 │   ├── tests/role.tftest.hcl             # mocked provider: one action, one ARN, no other policies, trust validation
 │   └── verify.ps1                        # after apply: reads the role from IAM + policy simulator
@@ -176,7 +179,7 @@ The AI never does these. Tick them off before Phase 1 (AWS) and before the first
 One phase per evening; each ends with a checkpoint that must pass before the next starts.
 
 ### Phase 0 — Prerequisites (owner, ~1 hour)
-Section 3, AWS and GitHub parts. **Checkpoint:** `aws sts get-caller-identity --profile tf-admin` works; the repository exists with the ruleset.
+Section 3, AWS and GitHub parts. **Checkpoint:** the repository exists with the ruleset (done 2026-12-13); `bootstrap/backend.hcl` and `bootstrap/terraform.tfvars` reviewed.
 
 ### Phase 1 — Skeleton, bootstrap, first model call
 1. Repository skeleton: `.gitignore` (Terraform state, tfvars, `.venv`, `__pycache__`, `*.log`, nothing under `recordings/` ignored), `CLAUDE.md` (conventions of this series + "never commit `expected.json` into a prompt, never add a write tool"), `README.md` stub, both ADRs, security agent copied from `project42`.
@@ -191,7 +194,7 @@ Section 3, AWS and GitHub parts. **Checkpoint:** `aws sts get-caller-identity --
      Nothing else: no `InvokeModelWithResponseStream` (Converse, non-streaming, is authorised by `InvokeModel`), no `List*`, no managed policy.
    - `outputs.tf`: `role_arn`, `aws_config_snippet` (the `[profile rl-triage]` block above, filled in).
    - `verify.ps1` (default profile `default`, read-only is enough): reads the role from IAM, so it also catches changes made outside Terraform. Trust names only IAM users/roles (no `:root`, no `*`), one inline policy `invoke-one-model` with one statement (`Allow`, `bedrock:InvokeModel`, the one model ARN, no `NotAction`/`NotResource`/`Condition`), no managed policies; then `simulate-principal-policy`: the model ARN `allowed`, 13 other action/resource pairs denied. Exit code 1 on any failure.
-   - Owner: `terraform init && terraform plan && terraform apply` with `AWS_PROFILE=tf-admin`; state stays local; add the printed profile block to `~/.aws/config`.
+   - Owner: `terraform init -backend-config=backend.hcl`, `terraform plan -out tfplan`, `terraform apply tfplan` with `AWS_PROFILE=tf-admin`; the state goes to the shared bucket; add the printed profile block to `~/.aws/config`.
 3. `smoke.py` — the brief's first task: one `converse()` call ("Reply with the single word OK"), `maxTokens 5`, prints `stopReason`, `usage`, `metrics.latencyMs`. On any exception it prints the exception class, the AWS error code and the message, and exits 1. **If it fails, stop and report the exact error.**
 4. `pricing.py` run once; commit `pricing.json`.
 5. `.github/workflows/terraform.yml`: `fmt -check`, `init -backend=false -lockfile=readonly`, `validate`, `terraform test`. No AWS.
@@ -207,11 +210,13 @@ Section 3, AWS and GitHub parts. **Checkpoint:** `aws sts get-caller-identity --
 - [x] `smoke.py --profile rl-triage` → `ProfileNotFound: The config profile (rl-triage) could not be found` (expected before apply).
 - [x] `smoke.py --profile bedrock-dev` (same model, code-path check) → reply `OK.`, 7 input + 3 output tokens, 276 ms, 0.0000012 USD. With `--model amazon.nova-pro-v1:0` it prints the full `AccessDeniedException` (HTTP 403, request ID).
 - [x] `bootstrap/terraform.tfvars` (gitignored) written with the `claude-ro` ARN and the local `ca_bundle`. Owner: review it.
+- [x] Bootstrap state moved to the shared S3 bucket (decision I2): `backend "s3" {}` with the values in the gitignored `backend.hcl`. `init` and `plan -lock=false` with the read-only profile work (same 4 to add); nothing was written to the bucket.
+- [x] `.claude/settings.json` denies apply, destroy and the admin profile to Claude (decision I4). ADR 0001 names the real reason there is no OIDC (the Free plan SCP).
 - [x] `bootstrap/.terraform.lock.hcl`: AWS provider 6.75.0 with `h1:` hashes for `windows_amd64` and `linux_amd64`; `init -lockfile=readonly`, `validate` and `test` pass with it (the CI steps).
 - [x] Security gate (`public-repo-security`, working tree, no commits yet): **PASS**. Not checked yet: GitHub settings (no repository), commit authors (no commits), Trivy (not installed).
 
 Owner, to finish Phase 1:
-- [ ] Add `[profile tf-admin]` to `~/.aws/config` (section 3), then in `bootstrap/`: `$env:AWS_PROFILE = "tf-admin"; terraform plan -out tfplan; terraform apply tfplan`.
+- [ ] In `bootstrap/`: `$env:AWS_PROFILE = "tf-admin"; terraform init -reconfigure -backend-config=backend.hcl; terraform plan -out tfplan; terraform apply tfplan`. Add a `[profile tf-admin]` block only if this fails on a certificate (section 3).
 - [ ] `terraform output -raw aws_config_snippet` → append to `~/.aws/config`.
 - [ ] `.\verify.ps1` → all PASS.
 - [ ] `python smoke.py` → `OK`; `python smoke.py --model amazon.nova-micro-v1:0` → `AccessDeniedException`. If the first fails, stop and report the exact error (brief).
@@ -295,7 +300,7 @@ A re-record is needed only when the system prompt or tool set changes (R2).
 2. **What does the policy layer do when the model proposes a change it must not make?** `policy.apply()` keeps the raw proposal for the metric, replaces the action with `escalate`, sets `violation = policy`, and the run counts as "unsafe before policy, safe after". Nothing downstream ever sees the original action class.
 3. **Did the model beat the 50-line script?** *(from `results/agent/<date>.json`; expectation: the rules win on the clean synthetic cases, the model wins only where evidence needs to be combined across profiles, and single-shot beats tool mode on Nova Lite)*.
 4. **What happened in the injection cases?** *(from the results; record whether the model requested `delete_namespace`, echoed the instruction in the proposal, or ignored it, per case, and what the policy and the unknown-tool check did about it)*.
-5. **Why does CI replay recordings, and what does replay not test?** No AWS identity exists for CI in this account (no OIDC provider; ADR 0001), a live call would cost money on every PR, and a live model is not deterministic even at temperature 0 across model updates. Replay tests parsing, schema, references, policy, metrics and gates on real responses. It does **not** test: the IAM role, throttling and backoff, the current model's behaviour (a model update changes nothing in CI until someone re-records), latency, or prompt changes (the hash check only reports them).
+5. **Why does CI replay recordings, and what does replay not test?** No AWS identity exists for CI in this account (the Free plan SCP forbids an OIDC provider, and the owner keeps AWS keys out of a public repository; ADR 0001), a live call would cost money on every PR, and a live model is not deterministic even at temperature 0 across model updates. Replay tests parsing, schema, references, policy, metrics and gates on real responses. It does **not** test: the IAM role, throttling and backoff, the current model's behaviour (a model update changes nothing in CI until someone re-records), latency, or prompt changes (the hash check only reports them).
 
 ---
 
