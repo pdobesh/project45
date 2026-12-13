@@ -120,6 +120,11 @@ If `trivy` is installed (`Get-Command trivy`), run `trivy config --severity HIGH
 | Merge methods | `allowed_merge_methods` of the ruleset's `pull_request` rule | `["rebase"]` only (merge and squash commits are authored by GitHub with the account email) | WARN |
 | Collaborators | `gh api repos/<slug>/collaborators --jq length` | 1 (the owner) | INFO; decides the solo-owner rule below |
 | Open secret scanning alerts | `gh api repos/<slug>/secret-scanning/alerts?state=open` | none | BLOCK |
+| Dependabot alerts | `gh api repos/<slug>/vulnerability-alerts` (204 = on; here a 404 means off, not NOT CHECKED) | on | WARN |
+| Open Dependabot alerts | `gh api repos/<slug>/dependabot/alerts?state=open` | none | WARN, listing package, severity and advisory |
+| Private vulnerability reporting | `gh api repos/<slug>/private-vulnerability-reporting --jq .enabled` | true | WARN |
+| Allowed actions | `gh api repos/<slug>/actions/permissions`, then `.../actions/permissions/selected-actions` | `allowed_actions` = `selected`, `github_owned_allowed` = true, `verified_allowed` = false, `patterns_allowed` = `hashicorp/setup-terraform@*` plus any pattern the owner added on purpose | WARN if `all`, if verified creators are allowed, or if a `uses:` in `.github/workflows/` is not covered (that workflow would fail) |
+| Wiki and Projects | `gh api repos/<slug> --jq '{has_wiki,has_projects}'` | both false (unused) | INFO |
 
 Accepted solo-owner trade-off: while the repository has exactly one collaborator, a ruleset `pull_request` rule with 0 required approvals is INFO, not WARN (a single owner cannot approve their own pull request). With more collaborators, or if the collaborators call fails, it is WARN.
 

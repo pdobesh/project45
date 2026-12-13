@@ -116,6 +116,8 @@ The AI never does these. Tick them off before Phase 1 (AWS) and before the first
 - [x] The `gh` token has the `workflow` scope (needed to push files under `.github/workflows/`).
 - [x] The account e-mail stays private; local `git config user.email` is the GitHub noreply address.
 - [x] Actions (checked 2026-12-13): fork pull requests from all external contributors need approval; `GITHUB_TOKEN` read-only and cannot approve pull requests; secret scanning and push protection on; no repository secrets or variables.
+- [x] Hardening (2026-12-13, after a full review of the public repository found no leak): Dependabot alerts on (security update pull requests off); private vulnerability reporting on; Actions limited to GitHub-owned actions and `hashicorp/setup-terraform@*`, verified creators off; Wiki and Projects off. A re-run of `terraform` on `main` passed under the new policy. A new third-party action needs its pattern in the allowed list before the workflow can use it.
+- [ ] Optional, owner's call: require SHA-pinned actions in the repository Actions settings. Every `uses:` is already pinned by SHA, so nothing would break.
 - [ ] No required status check in the ruleset: `terraform.yml` and `triage.yml` run only when their paths change, so a required check would block every other pull request. Revisit if a workflow without path filters is added.
 
 ### Local tools *(checked 2026-12-13)*
