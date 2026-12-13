@@ -6,8 +6,8 @@ read-only replay tools, a policy table and a schema check, and it is measured ag
 rule script. CI never calls the model: it replays committed recordings.
 
 Status: Phase 1 code done and checked locally on 2026-12-13 (section 5, Phase 1 progress). Waiting for the owner:
-`tf-admin` profile, bootstrap apply, `rl-triage` profile, GitHub repository. Working folder: `C:\pokusy\project45`.
-Repository: not created yet (see Phase 0).
+`tf-admin` profile, bootstrap apply, `rl-triage` profile. Working folder: `C:\pokusy\project45`.
+Repository: https://github.com/pdobesh/project45 (public, created 2026-12-13, default branch `main`).
 
 Plan written 2026-12-13. Facts marked *(checked 2026-12-13)* were read from the account with the
 read-only profile and from AWS docs on that day.
@@ -109,11 +109,12 @@ The AI never does these. Tick them off before Phase 1 (AWS) and before the first
 - [ ] Confirm the existing Bedrock budget still e-mails you (Billing → Budgets → `aws_gen_ai-bedrock-monthly`).
 
 ### GitHub
-- [ ] Create the **public** repository: `gh repo create pdobesh/project45 --public --description "Brief 5: triage agent, offline"`.
-- [ ] Ruleset `main-protection` on `main`: pull request required, rebase merge only, no force push, no deletion, no bypass (copy of `projekt41`).
-- [ ] `gh auth refresh -h github.com -s workflow` (needed once to push files under `.github/workflows/`).
-- [ ] Keep the account e-mail private; local `git config user.email` is the GitHub noreply address.
-- [ ] Actions → General: fork pull requests need approval; `GITHUB_TOKEN` read-only (defaults, verify once).
+- [x] Create the **public** repository `pdobesh/project45` and push `main` (2026-12-13). First `terraform` run on `main`: success.
+- [x] Ruleset `main-protection` on `main` (2026-12-13), identical to `projekt41`: pull request required with 0 approvals (a solo owner cannot approve their own pull request), rebase merge only, no force push, no deletion, no bypass.
+- [x] The `gh` token has the `workflow` scope (needed to push files under `.github/workflows/`).
+- [x] The account e-mail stays private; local `git config user.email` is the GitHub noreply address.
+- [x] Actions (checked 2026-12-13): fork pull requests from all external contributors need approval; `GITHUB_TOKEN` read-only and cannot approve pull requests; secret scanning and push protection on; no repository secrets or variables.
+- [ ] No required status check in the ruleset: `terraform.yml` and `triage.yml` run only when their paths change, so a required check would block every other pull request. Revisit if a workflow without path filters is added.
 
 ### Local tools *(checked 2026-12-13)*
 - [x] Terraform 1.17.0, AWS CLI 2.39, Python 3.12.10, `gh` 2.98 (logged in as `pdobesh`), Git 2.56.
@@ -214,7 +215,7 @@ Owner, to finish Phase 1:
 - [ ] `terraform output -raw aws_config_snippet` → append to `~/.aws/config`.
 - [ ] `.\verify.ps1` → all PASS.
 - [ ] `python smoke.py` → `OK`; `python smoke.py --model amazon.nova-micro-v1:0` → `AccessDeniedException`. If the first fails, stop and report the exact error (brief).
-- [ ] Create the GitHub repository and ruleset (section 3), then the first pull request runs `terraform.yml`.
+- [x] Create the GitHub repository and ruleset (section 3). The first `terraform` run (push to `main`) passed.
 
 **Checkpoint:** `verify.ps1` all green; `python smoke.py --profile rl-triage` returns OK with token counts; `python smoke.py --profile rl-triage --model amazon.nova-micro-v1:0` fails with `AccessDeniedException` (proves the ARN restriction); `terraform.yml` passes on the PR.
 
