@@ -56,7 +56,7 @@ Allowed on purpose, report as INFO only:
 - 12-digit runs inside `sha256:`, `h1:` or `zh:` hashes in `requirements.txt` and `.terraform.lock.hcl`.
 
 Files that must never be tracked, in the tree or in history (`git log --all --name-only --format=`), are BLOCK:
-`*.tfstate`, `*.tfstate.*`, `*.tfplan`, `tfplan`, `.terraform/`, `bootstrap/terraform.tfvars`, `*.auto.tfvars` under `bootstrap/`, `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `credentials*`, `.claude/settings.local.json`, `crash.log`, `.venv/`.
+`*.tfstate`, `*.tfstate.*`, `*.tfplan`, `tfplan`, `.terraform/`, `bootstrap/terraform.tfvars`, `bootstrap/backend.hcl`, `*.auto.tfvars` under `bootstrap/`, `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `credentials*`, `.claude/settings.local.json`, `crash.log`, `.venv/`.
 
 Personal data:
 - Every author and committer email in `git log --all --format='%h %ae %ce'` must end with `users.noreply.github.com`. Any other address is WARN (once pushed it is public and can only be removed by rewriting history, which is the owner's decision).
@@ -67,7 +67,7 @@ Personal data:
 Check that `.gitignore` still covers the never-tracked list with sample names. Every sample must be reported as ignored; a missing one is WARN, and `.env.example` must NOT be ignored:
 
 ```powershell
-git check-ignore -v --no-index x.tfstate x.tfstate.backup x.tfplan tfplan .terraform/x bootstrap/terraform.tfvars .env .env.local x.pem x.key id_rsa id_ed25519 credentials .claude/settings.local.json crash.log .venv/x
+git check-ignore -v --no-index x.tfstate x.tfstate.backup x.tfplan tfplan .terraform/x bootstrap/terraform.tfvars bootstrap/backend.hcl .env .env.local x.pem x.key id_rsa id_ed25519 credentials .claude/settings.local.json crash.log .venv/x
 git check-ignore --no-index .env.example    # must print nothing
 ```
 
@@ -95,11 +95,13 @@ BLOCK:
 - A managed policy attached to `rl-triage`, a second inline policy, or a missing `aws_iam_role_policy_attachments_exclusive` / `aws_iam_role_policies_exclusive` resource that keeps it so.
 - The trust policy of `rl-triage` trusts `*`, an account root (`:root`), a federated or service principal, or anything other than the ARNs from `var.reader_principal_arns`; or the variable's validation that rejects `:root` and wildcards was removed.
 - An IAM OIDC identity provider, or any role trusted by GitHub.
+- A `backend` block with the state bucket name, an account ID or credentials written into a `.tf` file (the values belong in the gitignored `backend.hcl`).
 
 WARN:
 - Hard-coded AWS account IDs or ARNs that should come from variables.
 - `max_session_duration` above 3600.
-- `.terraform.lock.hcl` missing, or without `linux_amd64` hashes (CI uses `-lockfile=readonly`).
+- `.terraform.lock.hcl` missing, or the latest `terraform` workflow run failed at `terraform init` (`gh run list --workflow terraform.yml`, then `gh run view <id>`). CI uses `-lockfile=readonly`, so a passing `init` on the Linux runner proves the lock file has the right hashes. Lock files hold hashes, not platform names: do not grep for `linux_amd64`.
+- `.claude/settings.json` no longer denies `terraform apply`, `terraform destroy` or commands that contain the admin profile name.
 - Terraform or provider version not pinned (`.terraform-version`, `required_version`, `~>` constraint).
 
 If `trivy` is installed (`Get-Command trivy`), run `trivy config --severity HIGH,CRITICAL --exit-code 0 bootstrap` and include its findings. If it is not installed, mark the Trivy scan as NOT CHECKED.

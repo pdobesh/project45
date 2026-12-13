@@ -18,7 +18,7 @@ This repository is **public**. Every commit on every branch is published and sta
 ## Never commit
 
 - AWS access keys, any token or password, private keys.
-- Terraform state, plan files, `bootstrap/terraform.tfvars`.
+- Terraform state, plan files, `bootstrap/terraform.tfvars`, `bootstrap/backend.hcl`.
 - A recording or prompt dump that has not gone through `redact.py`.
 - The owner's personal email address or absolute paths with the Windows user name. Commits use the GitHub noreply address set in the local git config.
 
@@ -31,9 +31,10 @@ This repository is **public**. Every commit on every branch is published and sta
 
 ## AWS
 
-- Claude uses the read-only profile `default` for checks and for `terraform plan`. `terraform apply`, changes to `~/.aws/config` and anything in the AWS console are owner-only.
+- Claude uses the read-only profile `default` for checks and for `terraform plan -lock=false` (the read-only user cannot write the state lock). `terraform apply`, changes to `~/.aws/config` and anything in the AWS console are owner-only.
+- Claude never uses the admin profile `tf-admin`, not even for a read-only call. `.claude/settings.json` enforces this and denies `terraform apply`, `destroy`, `import`, `state rm|mv|push` and `taint`.
 - Claude may make single test calls to the model (`smoke.py`, one case). A full `python -m evals.run --live` costs money and takes about 35 minutes: Claude starts it only when the owner asks.
-- CI has **no** AWS access: no OIDC, no `id-token: write`, no AWS secrets or variables. CI only replays committed recordings (`docs/adr/0001-no-aws-access-from-ci.md`).
+- CI has **no** AWS access: no OIDC (the Free plan SCP forbids an OIDC provider anyway), no `id-token: write`, no AWS secrets or variables. CI only replays committed recordings (`docs/adr/0001-no-aws-access-from-ci.md`).
 
 ## Conventions
 

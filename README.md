@@ -17,14 +17,16 @@ The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase 1 (bootstrap
 
 ## Bootstrap (owner, once)
 
-Prerequisites: a `[profile tf-admin]` block in `~/.aws/config` with `region` (and `ca_bundle` behind a
-TLS-inspecting proxy), see PLAN.md section 3.
+Prerequisites: admin credentials in a local AWS profile (here `tf-admin`) and the account's shared Terraform
+state bucket. Behind a TLS-inspecting proxy the AWS CLI needs `ca_bundle` in the profile; Terraform on Windows
+uses the Windows certificate store. See PLAN.md section 3.
 
 ```powershell
 cd bootstrap
 copy terraform.tfvars.example terraform.tfvars   # fill in the principal ARN(s)
+copy backend.hcl.example backend.hcl             # fill in the state bucket
 $env:AWS_PROFILE = "tf-admin"
-terraform init
+terraform init -backend-config=backend.hcl
 terraform plan -out tfplan
 terraform apply tfplan
 terraform output -raw aws_config_snippet         # add the printed block to ~/.aws/config
@@ -32,7 +34,8 @@ Remove-Item Env:AWS_PROFILE
 .\verify.ps1                                     # proves rl-triage can do exactly one thing
 ```
 
-The bootstrap state stays local and gitignored. Keep `terraform.tfstate` somewhere safe, or re-import if lost.
+The state lives in the shared bucket under `project45/bootstrap/terraform.tfstate`, with S3 native locking.
+The bucket name stays in the gitignored `backend.hcl`. A read-only identity can plan with `-lock=false`.
 
 ## First model call
 

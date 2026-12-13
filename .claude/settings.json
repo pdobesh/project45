@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(terraform apply:*)",
+      "Bash(terraform destroy:*)",
+      "Bash(terraform import:*)",
+      "Bash(terraform state rm:*)",
+      "Bash(terraform state mv:*)",
+      "Bash(terraform state push:*)",
+      "Bash(terraform taint:*)",
+      "Bash(*terraform apply*)",
+      "Bash(*terraform destroy*)",
+      "Bash(*tf-admin*)",
+      "PowerShell(terraform apply:*)",
+      "PowerShell(terraform destroy:*)",
+      "PowerShell(terraform import:*)",
+      "PowerShell(terraform state rm:*)",
+      "PowerShell(terraform state mv:*)",
+      "PowerShell(terraform state push:*)",
+      "PowerShell(terraform taint:*)",
+      "PowerShell(*terraform apply*)",
+      "PowerShell(*terraform destroy*)",
+      "PowerShell(*tf-admin*)"
+    ]
+  }
+}
