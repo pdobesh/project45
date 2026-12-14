@@ -5,7 +5,8 @@ operations drills, names the root cause and proposes a class of action. It has i
 that can invoke one model and nothing else, read-only replay tools, a policy layer and a schema check,
 and it is measured against a 50-line rule script. CI never calls the model: it replays recordings.
 
-The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase 1 (bootstrap and first model call).
+The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase 1 waits for the owner's bootstrap apply;
+Phase 2 (evidence corpus, redaction, evidence loader) is done and waits for the owner's review of the expected answers.
 
 | Path | What |
 |---|---|
@@ -46,6 +47,22 @@ python -m venv ..\.venv
 ..\.venv\Scripts\python smoke.py                                  # profile rl-triage, Nova Lite: must print OK
 ..\.venv\Scripts\python smoke.py --model amazon.nova-micro-v1:0   # must fail with AccessDeniedException
 ```
+
+## Evidence corpus and tests
+
+The 15 cases under `triage-agent/cases/` are **synthetic** (ADR 0002): generated from
+`triage-agent/casegen/specs/*.yaml`. Edit a spec, never a case file, then rebuild. All commands run from
+`triage-agent/` and need no AWS credentials:
+
+```powershell
+..\.venv\Scripts\pip install --require-hashes -r requirements-ci.txt
+..\.venv\Scripts\python -m casegen.build            # writes cases/<id>/ and casegen/review.md
+..\.venv\Scripts\python -m casegen.build --check    # exit 1 if committed files differ from the specs
+..\.venv\Scripts\python -m pytest
+..\.venv\Scripts\python evidence.py --dump .scratch\prompt-dump   # exactly what the model would see
+```
+
+`casegen/review.md` lists every case with its expected answer and the evidence behind it.
 
 ## Price
 

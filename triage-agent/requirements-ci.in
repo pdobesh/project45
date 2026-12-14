@@ -1,0 +1,7 @@
+# Dependencies for CI and local tests: replay, schema checks and pytest. No boto3: CI never calls AWS.
+# Versions follow requirements.txt. Compile with:
+#   pip-compile --generate-hashes --strip-extras --output-file requirements-ci.txt requirements-ci.in
+-c requirements.txt
+jsonschema
+pyyaml
+pytest
