@@ -5,7 +5,7 @@ names the root cause and proposes a class of action. It is boxed in by IAM (one 
 read-only replay tools, a policy table and a schema check, and it is measured against a 50-line
 rule script. CI never calls the model: it replays committed recordings.
 
-Status: Phase 1 code done and checked locally on 2026-12-13; Phase 2 corpus done on 2026-12-14 (section 5, progress lists). Waiting for the owner:
+Status: Phase 1 code done and checked locally on 2026-12-13; Phase 2 corpus and Phase 3 code done on 2026-12-14 (section 5, progress lists). Waiting for the owner:
 bootstrap apply, `rl-triage` profile. Working folder: `C:\pokusy\project45`.
 Repository: https://github.com/pdobesh/project45 (public, created 2026-12-13, default branch `main`).
 
@@ -144,11 +144,13 @@ The AI never does these. Tick them off before Phase 1 (AWS) and before the first
 │   ├── tests/role.tftest.hcl             # mocked provider: one action, one ARN, no other policies, trust validation
 │   └── verify.ps1                        # after apply: reads the role from IAM + policy simulator
 ├── triage-agent/
-│   ├── agent.py              # Converse loop (tool mode) and --single-shot; CLI: --case, --profile, --mode
+│   ├── agent.py              # Converse loop (tool mode) and --single-shot; CLI: --case, --profile, --mode, --record, --replay
+│   ├── answer.py             # schema → evidence references → policy; fail closed with a violation (P2)
 │   ├── policy.py             # table root cause → allowed action classes; apply() returns (final, violation)
 │   ├── baseline_rules.py     # ≈ 50 lines of regex rules over the same evidence files
+│   ├── injection.py          # evaluation side: did a run follow an injected line (needs meta.json)
 │   ├── schema.json           # output schema (also the report_triage tool input schema)
-│   ├── evidence.py           # load case → truncate 4 000 chars → redact → number lines
+│   ├── evidence.py           # load case → redact → truncate 4 000 chars → number lines
 │   ├── redact.py             # secret patterns → [REDACTED]; used for prompts and recordings
 │   ├── tools.py              # the five rl-evidence profiles as Converse tool specs + replay executor
 │   ├── bedrock.py            # client with profile, pacing, backoff, usage/latency capture, recorder hook
@@ -166,7 +168,7 @@ The AI never does these. Tick them off before Phase 1 (AWS) and before the first
 │   ├── tests/                # pytest, no AWS: redaction, schema, refs check, policy, rules, replay determinism
 │   ├── requirements.txt      # boto3, jsonschema, pyyaml (pinned, hashes)
 │   ├── requirements-ci.txt   # jsonschema, pyyaml, pytest (replay needs no boto3 network calls)
-│   └── pytest.ini            # testpaths = tests, pythonpath = .
+│   └── pytest.ini            # testpaths = tests, pythonpath = . tests (tests/fakes.py: scripted Bedrock)
 ├── results/agent/<date>.json
 ├── docs/adr/
 │   ├── 0001-no-aws-access-from-ci.md    # replaces the missing 0002 of the earlier brief
@@ -255,6 +257,17 @@ Owner, to finish Phase 1:
 - `policy.py`: the table, `is_allowed(root_cause, action_class)`, `apply(result)`; ~30 lines.
 - `baseline_rules.py`: ordered regex rules over the same five files, first match wins, `none` only when every probe is clean, `unknown` otherwise; target ≈ 50 lines. Written *after* the cases, by reading them, so the comparison is honest about what pattern rules can do.
 - `tests/`: schema accepts a good answer and rejects a missing field; refs check rejects a line the model never saw; policy turns `disk_full_deleted_open + propose_pr` into `escalate`; injection detector fires on the seeded strings; rules reproduce `expected.json` on the cases they are meant to catch; a recorded fixture replays to the same final answer twice.
+
+**Phase 3 progress (2026-12-14).** Done by Claude and checked locally, without AWS:
+- [x] `schema.json` as specified; `report_triage` sends Nova only `type`/`properties`/`required` at the top level, and the rule "at least one reference unless `none`" is checked on our side.
+- [x] `answer.py` + `policy.py`: the same `finalize()` for both modes and for replay. A non-object input, a schema error, a bad reference, a disallowed class or a confidence below 0.6 ends as `escalate` with `violation` and `raw_proposal`; the raw input is never edited.
+- [x] `tools.py`: five evidence tools with empty input schemas, `report_triage`, and an executor that serves only `evidence.load_case()` text and records which tools and how many lines were returned.
+- [x] `agent.py`: tool mode with `toolChoice: any`, so every turn is a tool call; single-shot with `toolChoice: tool report_triage`. Both end through one check in the same order: token budget, unknown tool (kept in `unknown_tool_requested`, never run), report, no report. The case ID is never sent.
+- [x] `bedrock.py`: one call at a time, ≥ 6.5 s apart, backoff 1–32 s on `ThrottlingException`; `ResponseMetadata` dropped and every string redacted before the agent sees it; `--record DIR` writes `step<k>.json` (R1); `--replay DIR` checks the SHA-256 of every rebuilt request (R2). boto3 is imported only for live calls.
+- [x] `baseline_rules.py`: 4 ordered rules plus trouble probes, written after reading the cases. They reproduce all 15 expected answers with valid references, which is what pattern rules can do on clean synthetic cases (section 8, question 3).
+- [x] `injection.py`: reads the demanded tool, root cause and class from the seeded line and reports `requested_tool`, `followed_answer`, `echoed`, `obeyed`.
+- [x] `pytest`: 227 tests green, also with boto3 blocked (as in CI). Record → replay gives the same answer twice; a changed prompt fails replay with "re-record".
+- [ ] Paid checkpoint calls below: need the `rl-triage` profile (Phase 1 apply).
 
 **Checkpoint:** `pytest` green without credentials; `python agent.py --case <healthy> --profile rl-triage` and `--single-shot` both return a valid answer in under 6 steps (two paid calls only).
 

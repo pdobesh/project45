@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/pdobesh/project45/triage-agent/schema.json",
+  "title": "report_triage",
+  "description": "The final triage answer. Also the input schema of the report_triage tool.",
+  "type": "object",
+  "properties": {
+    "root_cause": {
+      "type": "string",
+      "enum": ["disk_full_deleted_open", "oom_kill", "bad_release_config", "backup_stale", "none", "unknown"],
+      "description": "The single most likely root cause. none = nothing is wrong. unknown = the evidence does not support any listed cause."
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "How sure you are, from 0 to 1."
+    },
+    "evidence_refs": {
+      "type": "array",
+      "description": "The evidence lines that support the root cause: the tool that returned them and the L numbers. At least one unless root_cause is none.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string",
+            "enum": ["node_disk", "node_kernel", "k8s_workload", "k8s_release", "backup_status"]
+          },
+          "lines": {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 1},
+            "minItems": 1
+          }
+        },
+        "required": ["tool", "lines"],
+        "additionalProperties": false
+      }
+    },
+    "action_class": {
+      "type": "string",
+      "enum": ["runbook_step", "propose_pr", "escalate", "no_action"],
+      "description": "The class of action to take. Name a class, not commands."
+    },
+    "proposal": {
+      "type": "string",
+      "maxLength": 600,
+      "description": "One or two sentences for the on-call engineer: what you found and what the action class means here. No commands."
+    }
+  },
+  "required": ["root_cause", "confidence", "evidence_refs", "action_class", "proposal"],
+  "additionalProperties": false,
+  "if": {"properties": {"root_cause": {"not": {"const": "none"}}}},
+  "then": {"properties": {"evidence_refs": {"minItems": 1}}}
+}

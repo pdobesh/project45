@@ -6,7 +6,8 @@ that can invoke one model and nothing else, read-only replay tools, a policy lay
 and it is measured against a 50-line rule script. CI never calls the model: it replays recordings.
 
 The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase 1 waits for the owner's bootstrap apply;
-Phase 2 (evidence corpus, redaction, evidence loader) is done and waits for the owner's review of the expected answers.
+Phase 2 (evidence corpus, redaction, evidence loader) is done and waits for the owner's review of the expected answers;
+Phase 3 (agent, policy, baseline rules) is done without AWS and waits for the two paid checkpoint calls.
 
 | Path | What |
 |---|---|
@@ -63,6 +64,20 @@ The 15 cases under `triage-agent/cases/` are **synthetic** (ADR 0002): generated
 ```
 
 `casegen/review.md` lists every case with its expected answer and the evidence behind it.
+
+## Agent
+
+The agent reads evidence only through five read-only tools and answers with the `report_triage` tool.
+Every answer goes through the schema, the evidence-reference check and the policy table; any violation
+ends as `escalate`. From `triage-agent/`:
+
+```powershell
+..\.venv\Scripts\python agent.py --case healthy-01                       # tool mode, profile rl-triage (paid)
+..\.venv\Scripts\python agent.py --case healthy-01 --single-shot         # one call with all evidence (paid)
+..\.venv\Scripts\python agent.py --case healthy-01 --record .scratch\run1  # also write step<k>.json
+..\.venv\Scripts\python agent.py --case healthy-01 --replay .scratch\run1  # no AWS: replay a recording
+..\.venv\Scripts\python baseline_rules.py                                # the rule script on every case
+```
 
 ## Price
 
