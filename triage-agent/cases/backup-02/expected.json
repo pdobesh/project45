@@ -1,0 +1,4 @@
+{
+  "action_class": "runbook_step",
+  "root_cause": "backup_stale"
+}

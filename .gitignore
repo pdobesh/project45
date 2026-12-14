@@ -22,8 +22,8 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Local scratch output of trial runs (recordings/ and results/ are committed on purpose)
-triage-agent/.scratch/
+# Local scratch output of trial runs and prompt dumps, at any level (recordings/ and results/ are committed on purpose)
+.scratch/
 
 # Keys and certificates
 *.pem
