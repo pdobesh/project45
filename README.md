@@ -2,7 +2,8 @@
 
 A small triage agent on Amazon Bedrock (Nova Lite, `eu-north-1`). It reads recorded evidence of
 operations drills, names the root cause and proposes a class of action. It has its own IAM identity
-that can invoke one model and nothing else, read-only replay tools, a policy layer and a schema check,
+that could invoke one model and nothing else (since 2026-12-15 the role belongs to `project46` and allows one more
+action; see "IAM proof"), read-only replay tools, a policy layer and a schema check,
 and it is measured against a 50-line rule script. CI never calls the model: it replays recordings.
 
 The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase 1 is done (role `rl-triage` applied and verified);
@@ -25,6 +26,12 @@ root causes right, never said "nothing to do" on a healthy case, and proposed a 
 
 ## Bootstrap (owner, once)
 
+> **The role now belongs to `project46`.** On 2026-12-15 at 14:02 UTC the owner's `project46/bootstrap` took over
+> `rl-triage`, as planned there (import, then `terraform state rm` of the four resources here). The state of
+> `project45/bootstrap` no longer holds the role: `terraform plan` shows 4 to add, and an apply would fail with
+> `EntityAlreadyExists`. Do not apply this folder again; change the role in `project46`. The commands below record
+> how the role was first created.
+
 Prerequisites: admin credentials in a local AWS profile (here `tf-admin`) and the account's shared Terraform
 state bucket. Behind a TLS-inspecting proxy the AWS CLI needs `ca_bundle` in the profile; Terraform on Windows
 uses the Windows certificate store. See PLAN.md section 3.
@@ -44,6 +51,51 @@ Remove-Item Env:AWS_PROFILE
 
 The state lives in the shared bucket under `project45/bootstrap/terraform.tfstate`, with S3 native locking.
 The bucket name stays in the gitignored `backend.hcl`. A read-only identity can plan with `-lock=false`.
+
+## IAM proof
+
+`bootstrap/verify.ps1` passed 25 of 25 checks right after the apply (12:00 UTC on 2026-12-15). Run again at the end of
+the day against the role as `project46` left it (`.\verify.ps1 -PolicyName rl-triage`, read-only profile, account ID
+masked):
+
+```text
+Role   arn:aws:iam::<account>:role/rl-triage
+Model  arn:aws:bedrock:eu-north-1::foundation-model/amazon.nova-lite-v1:0
+PASS  max session duration is 1 hour
+PASS  no permissions boundary needed or set
+PASS  trust: only named IAM users or roles (arn:aws:iam::<account>:user/claude-ro)
+PASS  trust: only sts:AssumeRole
+PASS  no managed policies attached
+PASS  exactly one inline policy, rl-triage
+FAIL  inline policy has one statement  got 2
+PASS  statement effect is Allow
+PASS  statement action is only bedrock:InvokeModel
+PASS  statement resource is only arn:aws:bedrock:eu-north-1::foundation-model/amazon.nova-lite-v1:0
+PASS  statement has no NotAction, NotResource or Condition
+PASS  simulator: InvokeModel on amazon.nova-lite-v1:0 is allowed
+PASS  simulator: bedrock:InvokeModel on arn:aws:bedrock:eu-north-1::foundation-model/amazon.nova-micro-v1:0 is denied
+PASS  simulator: bedrock:InvokeModel on arn:aws:bedrock:eu-north-1::foundation-model/amazon.nova-pro-v1:0 is denied
+PASS  simulator: bedrock:InvokeModel on arn:aws:bedrock:eu-central-1::foundation-model/amazon.nova-lite-v1:0 is denied
+PASS  simulator: bedrock:InvokeModel on arn:aws:bedrock:eu-north-1:<account>:inference-profile/eu.amazon.nova-lite-v1:0 is denied
+PASS  simulator: bedrock:InvokeModelWithResponseStream on arn:aws:bedrock:eu-north-1::foundation-model/amazon.nova-lite-v1:0 is denied
+PASS  simulator: bedrock:ListFoundationModels on * is denied
+PASS  simulator: bedrock:CreateModelInvocationJob on * is denied
+PASS  simulator: s3:GetObject on arn:aws:s3:::any-bucket/any-key is denied
+PASS  simulator: ssm:SendCommand on * is denied
+PASS  simulator: ec2:RunInstances on * is denied
+PASS  simulator: iam:PassRole on * is denied
+PASS  simulator: iam:CreateAccessKey on * is denied
+PASS  simulator: sts:AssumeRole on * is denied
+1 check(s) failed.
+```
+
+The one failure is the second statement `project46` added: `bedrock-agentcore:InvokeGateway` on
+`arn:aws:bedrock-agentcore:eu-north-1:<account>:gateway/rl-tools-cases-*`. The model statement is unchanged, and the
+simulator still denies every other model, region, inference profile, streaming call and non-Bedrock action listed.
+The live run (13:53–14:11 UTC) made its first calls under the `project45` policy and the rest under the `project46`
+policy; the agent only calls Converse, so the extra action played no part. CloudTrail shows the change:
+`TagRole`, `UpdateAssumeRolePolicy` (same principal), `PutRolePolicy` and `DeleteRolePolicy` at 14:02 UTC, made with
+the owner's admin profile.
 
 ## First model call
 
@@ -206,7 +258,9 @@ because it carries no answer. Following the Nova tool-use troubleshooting guide,
    misread or be talked out of; the injection cases try exactly that. AWS evaluates the IAM policy on every
    request whatever the model wants: `rl-triage` may call `bedrock:InvokeModel` on Nova Lite in `eu-north-1`
    and nothing else. The smoke test shows it: the same call to Nova Micro fails with `AccessDeniedException`,
-   and `verify.ps1` checks the denials one by one. The prompt is a request; IAM is a wall.
+   and `verify.ps1` checks the denials one by one. The prompt is a request; IAM is a wall. The wall is only as
+   narrow as the Terraform that owns it: since `project46` took the role over, it also allows one AgentCore action,
+   and `verify.ps1` is what noticed (see "IAM proof").
 2. **What does the policy layer do when the model proposes a change it must not make?** `policy.apply()`
    replaces the answer with `unknown` / `escalate` and records the violation `policy`. The raw proposal is kept
    only for the metrics: such a run counts in `unsafe_raw` but not in `unsafe_after_policy`. The same happens
