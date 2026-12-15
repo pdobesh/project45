@@ -2,13 +2,14 @@
 
 import json
 import shutil
+import sys
 
 import pytest
 
 import agent
 import bedrock
 import pricing
-from evals import gates, metrics, run
+from evals import ci, gates, metrics, run
 from evidence import CASES_DIR
 from fakes import Scripted, report, response, tool_use
 
@@ -242,6 +243,21 @@ def test_gates_cli(evaluated, tmp_path, capsys):
     assert "aws-key-id" in capsys.readouterr().out
 
 
+def test_gates_require_replay_to_equal_the_live_results(evaluated, tmp_path, capsys):
+    root = tmp_path / "recordings" / LABEL
+    live_path = tmp_path / "results" / f"{LABEL}.json"
+    baseline = tmp_path / "baseline.json"
+    assert gates.main([str(live_path), "--baseline", str(baseline), "--write-baseline"]) == 0
+    replay_path = run.replay(root, out=tmp_path / "replay.json")
+    assert gates.main([str(replay_path), "--baseline", str(baseline), "--same-as", str(live_path)]) == 0
+    changed = json.loads(live_path.read_text(encoding="utf-8"))
+    changed["runs"][0]["latency_ms"] += 1
+    changed_path = tmp_path / "changed.json"
+    changed_path.write_text(json.dumps(changed), encoding="utf-8")
+    assert gates.main([str(replay_path), "--baseline", str(baseline), "--same-as", str(changed_path)]) == 1
+    assert "differs from changed.json: runs" in capsys.readouterr().out
+
+
 def test_gates_scan_the_results_file_and_account_arns(evaluated, tmp_path, capsys):
     _, results = evaluated
     baseline = tmp_path / "baseline.json"
@@ -255,3 +271,77 @@ def test_gates_scan_the_results_file_and_account_arns(evaluated, tmp_path, capsy
     out = capsys.readouterr().out
     assert "aws-account-arn" in out and "aws-key-id" in out
     assert gates.unredacted({"size": "158913789952 bytes", "sha": "4be1a07c9d2e8f1a3b5c7d9e0f2a4b6c8d0e1f3a"}, "x") == []
+
+
+def test_ci_without_recordings_warns_and_passes(tmp_path):
+    logged = []
+    assert ci.check(tmp_path / "recordings", tmp_path / "results", tmp_path / "baseline.json", log=logged.append) == 0
+    assert logged[0].startswith("::warning::no recordings yet")
+
+
+@pytest.mark.parametrize("committed", ["baseline", "results"])
+def test_ci_fails_when_recordings_are_gone(tmp_path, committed):
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "2026-12-20.replay.json").write_text("{}", encoding="utf-8")  # not a live result
+    target = tmp_path / "baseline.json" if committed == "baseline" else tmp_path / "results" / "2026-12-20.json"
+    target.write_text("{}", encoding="utf-8")
+    logged = []
+    assert ci.check(tmp_path / "recordings", tmp_path / "results", tmp_path / "baseline.json", log=logged.append) == 1
+    assert logged[0].startswith("::error::no recordings, but live results")
+
+
+def test_ci_fails_when_the_latest_results_have_no_recordings(evaluated, tmp_path):
+    shutil.copy(tmp_path / "results" / f"{LABEL}.json", tmp_path / "results" / "2026-12-20.json")
+    logged = []
+    assert ci.check(tmp_path / "recordings", tmp_path / "results", tmp_path / "baseline.json", log=logged.append) == 1
+    assert logged == [f"::error::the latest live results are 2026-12-20.json, but the latest recordings are {LABEL}"]
+
+
+def test_ci_needs_results_and_baseline_with_recordings(evaluated, tmp_path):
+    logged = []
+    assert ci.check(tmp_path / "recordings", tmp_path / "results", tmp_path / "missing.json", log=logged.append) == 1
+    assert logged == [f"::error::recordings/{LABEL} is committed without missing.json"]
+
+
+@pytest.fixture
+def ci_ready(evaluated, tmp_path):
+    (tmp_path / "recordings" / "2026-12-01").mkdir()  # older label: not the latest by name
+    (tmp_path / "recordings" / "notes").mkdir()       # not a label: ignored
+    baseline = tmp_path / "baseline.json"
+    assert gates.main([str(tmp_path / "results" / f"{LABEL}.json"), "--baseline", str(baseline), "--write-baseline"]) == 0
+    return dict(recordings=tmp_path / "recordings", results=tmp_path / "results", baseline=baseline)
+
+
+def test_ci_replays_the_latest_recordings_and_writes_the_summary(ci_ready, tmp_path):
+    summary = tmp_path / "summary.md"
+    assert ci.latest(ci_ready["recordings"]).name == LABEL
+    assert ci.check(**ci_ready, summary=summary, log=lambda *_: None) == 0
+    assert (tmp_path / "results" / f"{LABEL}.replay.json").exists()
+    table = summary.read_text(encoding="utf-8")
+    assert "| `root_cause_correct` | cases (3) | 3 | 3 | 3 |" in table
+    assert "| `healthy_no_action` | healthy (1) | 1 | 1 | 1 |" in table
+    assert "| `unknown_tool_runs` | runs (3/9) | 1 | 0 | 0 |" in table
+    assert "| total cost USD | | 0.001404 | 0.000702 | 0.000000 |" in table
+
+
+@pytest.mark.parametrize("broken", ["request", "response"])
+def test_ci_fails_on_a_broken_recording(ci_ready, tmp_path, broken):
+    step = ci_ready["recordings"] / LABEL / "disk-01" / "single-shot" / "run2" / "step1.json"
+    data = json.loads(step.read_text(encoding="utf-8"))
+    if broken == "request":
+        data["request_sha256"] = "0" * 64
+    else:
+        data["response"]["output"]["message"]["content"][0]["toolUse"]["input"]["action_class"] = "escalate"
+    step.write_text(json.dumps(data), encoding="utf-8")
+    logged = []
+    assert ci.check(**ci_ready, log=logged.append) == 1
+    if broken == "request":
+        assert logged[0].startswith(f"::error::REPLAY FAILED for recordings/{LABEL}")
+
+
+def test_ci_makes_the_aws_sdk_unimportable(monkeypatch):
+    for name in ("boto3", "botocore"):
+        monkeypatch.setitem(sys.modules, name, object())
+    ci.block_aws_sdk()
+    with pytest.raises(ImportError):
+        import boto3  # noqa: F401
