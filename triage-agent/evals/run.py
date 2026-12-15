@@ -59,7 +59,9 @@ def _write_json(path: Path, data: dict) -> None:
 def _git() -> dict:
     try:
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=HERE, capture_output=True, text=True, check=True).stdout.strip()
-        dirty = bool(subprocess.run(["git", "status", "--porcelain"], cwd=HERE, capture_output=True, text=True, check=True).stdout.strip())
+        # Tracked files only: the run itself creates the untracked recordings directory.
+        status = ["git", "status", "--porcelain", "--untracked-files=no"]
+        dirty = bool(subprocess.run(status, cwd=HERE, capture_output=True, text=True, check=True).stdout.strip())
         return {"sha": sha, "dirty": dirty}
     except (OSError, subprocess.CalledProcessError):
         return {"sha": None, "dirty": None}
