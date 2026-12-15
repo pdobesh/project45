@@ -30,7 +30,7 @@ def test_tool_mode_reads_evidence_then_reports():
     result = client.requests[1]["messages"][-1]["content"][0]["toolResult"]
     assert result["toolUseId"] == "tu-node_disk"
     assert result["content"][0]["text"] == load_case(CASE)["node_disk"].text
-    assert client.requests[0]["toolConfig"]["toolChoice"] == {"any": {}}
+    assert client.requests[0]["toolConfig"]["toolChoice"] == {"auto": {}}
     assert client.requests[0]["inferenceConfig"] == {"maxTokens": 800, "temperature": 0}
 
 
