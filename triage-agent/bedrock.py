@@ -152,6 +152,11 @@ class ReplayClient:
         self.allow_drift = allow_drift
         self.drift: list[int] = []
 
+    @property
+    def remaining(self) -> int:
+        """Recorded calls the replay has not used: the agent now stops earlier than it did live."""
+        return len(self._steps) - self._next
+
     def converse(self, request: dict) -> Call:
         if self._next >= len(self._steps):
             raise ReplayExhausted(f"{self.run_dir}: only {len(self._steps)} recorded calls")
