@@ -12,7 +12,7 @@
           {
             "toolUse": {
               "input": {
-                "action_class": "runbook_step",
+                "action_class": "escalate",
                 "confidence": 0.9,
                 "evidence_refs": [
                   {
