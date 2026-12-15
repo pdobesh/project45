@@ -179,6 +179,9 @@ def test_aborted_run_is_resumed_without_paying_twice(tmp_path):
         live(tmp_path)
     second = ScriptedRuns()
     resumed = json.loads(live(tmp_path, second, resume=True).read_text(encoding="utf-8"))
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "complete" and len(manifest["attempts"]) == 1
+    assert manifest["attempts"][0]["error"] == "Throttled" and manifest["attempts"][0]["aborted_at"]
     assert ("disk-01", "tool", 1) not in second.clients and ("healthy-01", "single-shot", 2) in second.clients
     fresh = json.loads(live(tmp_path / "fresh").read_text(encoding="utf-8"))
     assert body(resumed) == body(fresh)

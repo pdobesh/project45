@@ -3,8 +3,10 @@
 Live and replay return the same thing, a `Call`, so the agent code is identical in both modes:
 
 - LiveClient   one Converse call at a time, at least 6.5 s apart (10 requests per minute on-demand
-               quota, decision M4); ThrottlingException is retried after 1, 2, 4, 8, 16 and 32 s,
-               then the run fails. boto3 is imported only here, so replay and CI never need it.
+               quota, decision M4); ThrottlingException and ServiceUnavailableException ("Service
+               capacity limit has been reached", seen in the first live run) are retried after 1, 2,
+               4, 8, 16 and 32 s, then the run fails. Neither carries a model answer, so a retry
+               changes no result; `throttle_retries` counts both. boto3 is imported only here, so replay and CI never need it.
                ModelErrorException (the model produced an invalid tool call; Nova Lite did this in
                the first live run) is not retried and not raised: it comes back as a response that
                holds only `error` (code and redacted message), is recorded like any other response,
@@ -36,6 +38,7 @@ MIN_INTERVAL_S = 6.5
 BACKOFF_S = (1, 2, 4, 8, 16, 32)
 KEEP = ("output", "stopReason", "usage", "metrics", "error")
 MODEL_ERROR = "ModelErrorException"
+RETRYABLE = ("ThrottlingException", "ServiceUnavailableException")
 
 
 class PromptDrift(Exception):
@@ -47,7 +50,7 @@ class ReplayExhausted(Exception):
 
 
 class Throttled(Exception):
-    """ThrottlingException after every backoff step."""
+    """ThrottlingException or ServiceUnavailableException after every backoff step."""
 
 
 @dataclass
@@ -140,10 +143,10 @@ class LiveClient:
                     if code == MODEL_ERROR:
                         raw = {"error": {"code": code, "message": str(error.get("Message", ""))}}
                         break
-                    if code != "ThrottlingException":
+                    if code not in RETRYABLE:
                         raise
                     if retries == len(BACKOFF_S):
-                        raise Throttled(f"still throttled after {retries} retries") from exc
+                        raise Throttled(f"still {code} after {retries} retries") from exc
                     self._sleep(BACKOFF_S[retries])
                     retries += 1
         finally:

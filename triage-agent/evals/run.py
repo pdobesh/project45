@@ -144,6 +144,11 @@ def live(label: str, profile: str = "rl-triage", cases: list[str] | None = None,
         "quotas": {"on_demand_requests_per_minute": 10, "min_interval_s": bedrock.MIN_INTERVAL_S, "backoff_s": list(bedrock.BACKOFF_S)},
         "cases": cases, "modes": list(MODES), "runs": runs, "pricing": prices,
     }
+    if resume and (root / "manifest.json").exists():
+        # Keep every earlier attempt: when it started, which commit ran it and why it stopped.
+        before = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        attempt = {k: before.get(k) for k in ("started_at", "aborted_at", "error", "git")}
+        manifest["attempts"] = before.get("attempts", []) + [attempt]
     _write_json(root / "manifest.json", manifest)
     records, drift, todo = [], [], list(plan(cases, MODES, runs))
     started = time.monotonic()

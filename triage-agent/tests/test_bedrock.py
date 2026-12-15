@@ -74,6 +74,12 @@ def test_throttling_backs_off_then_succeeds():
     assert clock.sleeps == [1, 2] and call.throttle_retries == 2 and runtime.calls == 3
 
 
+def test_capacity_errors_are_retried_like_throttling():
+    client, clock, runtime = live([AwsError("ServiceUnavailableException"), AwsError("ThrottlingException"), response(report())])
+    call = client.converse(REQUEST)
+    assert clock.sleeps == [1, 2] and call.throttle_retries == 2 and runtime.calls == 3
+
+
 def test_throttling_after_every_backoff_step_fails_the_run():
     client, clock, _ = live([AwsError("ThrottlingException")] * 7)
     with pytest.raises(Throttled):
