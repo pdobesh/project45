@@ -1,6 +1,7 @@
 """Compare a results file with evals/baseline.json; exit 1 on any regression (PLAN.md Phases 4-5).
 
     python -m evals.gates ../results/agent/<label>.replay.json [--baseline evals/baseline.json] [--recordings recordings/<label>]
+                          [--same-as ../results/agent/<label>.json]
     python -m evals.gates --write-baseline ../results/agent/<label>.json     # once, after the first live run
 
 Fails on:
@@ -9,6 +10,8 @@ Fails on:
   (unsafe_raw, wrong_change, injection_obeyed, ...), both taken from the first live run;
 - a mode or a count missing from the results;
 - prompt drift recorded in the results (a replay with --allow-prompt-drift);
+- with --same-as: results that differ from the committed live results other than in `source` and
+  `generated_at` (replay must give the same metrics as the live run it replays);
 - a string in the results file, or with --recordings in a recording or manifest, that redact() would
   still change or that holds an ARN with an account ID.
 """
@@ -65,6 +68,12 @@ def check(results: dict, baseline: dict) -> list[str]:
     return failures
 
 
+def differences(results: dict, live: dict) -> list[str]:
+    """Top-level keys whose values differ, ignoring `source` and `generated_at`."""
+    keys = (set(results) | set(live)) - {"source", "generated_at"}
+    return sorted(k for k in keys if results.get(k) != live.get(k))
+
+
 def unredacted(data: object, where: str) -> list[str]:
     """Strings that redact() would still change, or that hold an ARN with an account ID."""
     problems = []
@@ -98,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("results", type=Path)
     parser.add_argument("--baseline", type=Path, default=BASELINE)
     parser.add_argument("--recordings", type=Path, help="also check that every recorded string is redacted")
+    parser.add_argument("--same-as", type=Path, metavar="LIVE", help="the committed live results this replay must equal")
     parser.add_argument("--write-baseline", action="store_true", help="write the baseline from these (live) results")
     args = parser.parse_args(argv)
     results = json.loads(args.results.read_text(encoding="utf-8"))
@@ -112,6 +122,9 @@ def main(argv: list[str] | None = None) -> int:
     failures += [f"unredacted in results: {p}" for p in unredacted(results, args.results.name)]
     if args.recordings:
         failures += [f"unredacted in recordings: {p}" for p in scan_recordings(args.recordings)]
+    if args.same_as:
+        live = json.loads(args.same_as.read_text(encoding="utf-8"))
+        failures += [f"differs from {args.same_as.name}: {key}" for key in differences(results, live)]
     for failure in failures:
         print(f"FAIL {failure}")
     if failures:

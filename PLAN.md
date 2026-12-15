@@ -305,6 +305,14 @@ Owner, to finish Phase 1:
 - Answers to the understanding check go into `README.md` (section 8 below holds the drafts that do not depend on results).
 - Run the public-repo security agent before each push.
 
+**Phase 5 progress (2026-12-15).** Done before the first live run:
+- [x] `.github/workflows/triage.yml` as above, with three changes: it also runs on `results/agent/**` (a changed results file must be checked against its recordings) and on pushes to `main`; it also runs `casegen.build --check`; and the replay and gates are one command, `python -m evals.ci`, so the same check runs locally and is tested. `evals.ci` takes the last label under `recordings/` by name, makes `boto3` and `botocore` unimportable, replays, and runs the gates with `--recordings` and `--same-as results/agent/<label>.json`. Recordings committed without their results file or without `baseline.json` fail, and so does a latest live results file without recordings of the same label. It warns and passes only while there are no recordings, no live results and no baseline (before the first live run); after that, deleting the recordings fails. A run on `main` is never cancelled by a newer push. Actions are SHA-pinned (`actions/checkout` v7.0.1, `actions/setup-python` v7.1.0, both GitHub-owned and allowed by the repository's Actions setting).
+- [x] Steps that fail when any `AWS_*` variable is set or when `boto3` is importable after the install.
+- [x] `evals/report.py`: the counts table as Markdown, for the README and the job summary.
+- [x] Local proof of the checkpoint: a recording with a changed request hash or a changed response makes `evals.ci` fail (tests).
+- [x] README: CI, limits of replay, answers 1, 2 and 5.
+- [ ] After the first live run: README results table, "Where the agent was wrong" (≥ 5 traces read, ≥ 2 failures), answers 3 and 4, cost of the run; a broken recording on a scratch branch fails `triage.yml` on GitHub.
+
 **Checkpoint:** all acceptance checks of the brief (section 6) ticked; a deliberately broken recording in a scratch branch makes `triage.yml` fail.
 
 ---
