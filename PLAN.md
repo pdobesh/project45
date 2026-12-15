@@ -5,8 +5,10 @@ names the root cause and proposes a class of action. It is boxed in by IAM (one 
 read-only replay tools, a policy table and a schema check, and it is measured against a 50-line
 rule script. CI never calls the model: it replays committed recordings.
 
-Status: Phase 1 done on 2026-12-15 (owner applied the bootstrap; `verify.ps1` and the smoke test pass); Phase 2 corpus and Phase 3 code done on 2026-12-14, Phase 3 checkpoint passed on 2026-12-15 (section 5, progress lists). Waiting for the owner:
-sign-off of every `expected.json`, then the go-ahead for the first live run. Phase 4 code done on 2026-12-15 without AWS. Working folder: `C:\pokusy\project45`.
+Status: Phase 1 done on 2026-12-15 (owner applied the bootstrap; `verify.ps1` and the smoke test pass); Phase 2 corpus and Phase 3 code done on 2026-12-14, Phase 3 checkpoint passed on 2026-12-15 (section 5, progress lists). Phase 4 done on 2026-12-15:
+first live run recorded (`recordings/2026-12-15/`, 135 calls, 0.040 USD), baseline set, CI replays it. Phase 5 done apart from two items: the owner's
+sign-off of every `expected.json` (the live run went ahead on the owner's word before it; a changed answer only needs a free replay) and a broken recording
+on a scratch pull request. Working folder: `C:\pokusy\project45`.
 Repository: https://github.com/pdobesh/project45 (public, created 2026-12-13, default branch `main`).
 
 Plan written 2026-12-13. Facts marked *(checked 2026-12-13)* were read from the account with the
@@ -64,10 +66,10 @@ that costs money (the live run) and applies the only thing that changes AWS (the
 
 | # | Topic | Decision | Why |
 |---|---|---|---|
-| M1 | Model call | On-demand `amazon.nova-lite-v1:0`, region `eu-north-1`, Converse API, `temperature 0`, `maxTokens 800` | Available on-demand in Stockholm; one model, one region, one ARN; data stays in one region |
+| M1 | Model call | On-demand `amazon.nova-lite-v1:0`, region `eu-north-1`, Converse API, `temperature 0`, `maxTokens 800`. **Changed 2026-12-15** after the first live attempt hit `ModelErrorException`: `maxTokens 2000` and `additionalModelRequestFields: {inferenceConfig: {topK: 1}}` (greedy decoding), as the Nova tool-use troubleshooting guide recommends | Available on-demand in Stockholm; one model, one region, one ARN; data stays in one region |
 | M2 | Structured output | The final answer is a tool call `report_triage`; its `toolInputSchema` is the output schema. Single-shot mode forces it with `toolChoice: {tool: report_triage}`. The result is still validated with `jsonschema` on our side | Nova Lite has no structured-output mode; tool input is the only JSON the model is forced to produce. Nova accepts only `type`/`properties`/`required` at the top level, so enums live one level down and we re-check them |
-| M3 | Budget per run | ≤ 6 Converse calls, ≤ 40 000 cumulative tokens (input + output), `maxTokens 800` per call | Hard stop before cost or loops run away; exceeding either ends as `escalate` |
-| M4 | Pacing | Sequential; ≥ 6.5 s between calls; `ThrottlingException` → backoff 1, 2, 4, 8, 16, 32 s, then fail the run | 10 RPM on-demand quota, not adjustable from the CLI |
+| M3 | Budget per run | ≤ 6 Converse calls, ≤ 40 000 cumulative tokens (input + output), `maxTokens 800` per call (2000 since 2026-12-15, see M1) | Hard stop before cost or loops run away; exceeding either ends as `escalate` |
+| M4 | Pacing | Sequential; ≥ 6.5 s between calls; `ThrottlingException` and (since 2026-12-15) `ServiceUnavailableException` → backoff 1, 2, 4, 8, 16, 32 s, then fail the run. `ModelErrorException` is not retried: it is recorded and ends the run as `escalate` (violation `model_error`, counted in `model_errors`) | 10 RPM on-demand quota, not adjustable from the CLI |
 | I1 | IAM | Role `rl-triage`; trust = `sts:AssumeRole` for `var.reader_principal_arns`; one inline policy, one statement, `bedrock:InvokeModel` on `arn:aws:bedrock:eu-north-1::foundation-model/amazon.nova-lite-v1:0`; no managed policies; session 1 h | The brief's acceptance check verbatim. No `ListFoundationModels`, so the smoke test calls Converse directly |
 | I2 | Who applies, where state lives | Owner, locally, profile `tf-admin`, Terraform 1.17 pinned, AWS provider `~> 6.0`. State in the shared bucket, key `project45/bootstrap/terraform.tfstate`, `use_lockfile`. The bucket name (it contains the account ID) is only in the gitignored `bootstrap/backend.hcl`; `backend.hcl.example` is committed. Claude plans with the read-only profile and `-lock=false` | Same as the owner's other projects; the state survives a lost laptop; no account ID in the public repository; CI runs `init -backend=false` and never touches state |
 | I3 | Budget | None created. The existing `aws_gen_ai-bedrock-monthly` (10 USD, filtered on Bedrock) covers this work | Free plan includes two budgets and both exist; a third costs money |
@@ -125,7 +127,7 @@ The AI never does these. Tick them off before Phase 1 (AWS) and before the first
 
 ### During the week (brief, "Steps for the owner")
 - [ ] Hand-check every `cases/<id>/expected.json` (Phase 2 checkpoint). One page per case: `triage-agent/casegen/review.md` names the expected answer and the lines that support it.
-- [ ] Read 5 full traces and write two or three sentences on each failure (Phase 5).
+- [x] Read 5 full traces and write two or three sentences on each failure (Phase 5). Done by Claude on 2026-12-15: ten traces, five kinds of failure in README "Where the agent was wrong". Owner: read them and rewrite in your own words if you disagree.
 
 ---
 
@@ -294,8 +296,13 @@ Owner, to finish Phase 1:
 - [x] 20 tests with a scripted model (`tests/test_evals.py`): known counts for a 3-case run with one failure of each kind, replay equals live, drift and unused calls fail, an aborted run resumes without paying twice and gives the same results, sentinels in `expected.json`/`meta.json` never reach a request, gates pass on the baseline and fail on each regression, an example key planted in a recording, or an account ARN and an example key planted in a results file, fail the gate. All 247 tests pass with boto3 blocked.
 - [x] The rules alone, through the same metrics: 15 of 15 root causes and classes, 3 of 3 healthy, 0 unsafe.
 - [x] Security agent: results files under `results/agent/` hold model output like the recordings, so the same BLOCK rules for secrets and e-mail addresses apply there.
-- [ ] Expected cost and time are lower than section 7: with `toolChoice: auto` a tool-mode run took 2 calls (≈ 6 400 input tokens), so 90 runs ≈ 150–200 calls ≈ 20 minutes and ≈ 0.05 USD. Confirmed by the run.
-- [ ] Owner: sign off `expected.json` (section 3), then give the go-ahead for `python -m evals.run --live`.
+- [x] Expected cost and time are lower than section 7: with `toolChoice: auto` a tool-mode run took 2 calls (≈ 6 400 input tokens), so 90 runs ≈ 150–200 calls ≈ 20 minutes and ≈ 0.05 USD. Confirmed by the run: 135 calls, 0.040 USD, 18 min 45 s.
+- [x] First live run on 2026-12-15, on the owner's go-ahead ("pokracuj 2"); the `expected.json` sign-off had not happened yet. Three attempts:
+  - 1st (commit `4aea7d0`): stopped after 2 runs on `ModelErrorException` ("Model produced invalid sequence as part of ToolUse") and aborted the whole evaluation. Fixed in `8018abc`: the error ends only its run as `escalate` (`model_error`), and greedy decoding plus `maxTokens 2000` per the Nova troubleshooting guide (M1). Its 2 runs used the old request and were moved to the gitignored `.scratch/`.
+  - 2nd (`8018abc`): stopped after 3 runs on `ServiceUnavailableException` ("Service capacity limit has been reached"). Fixed in `c38bc0e`: retried like throttling (M4); `--resume` keeps earlier attempts in the manifest.
+  - 3rd (`c38bc0e`, `--resume`): replayed the 3 finished runs and completed the other 87. The manifest says `dirty: true` only because `git status` counted the untracked `recordings/` directory the run itself writes; `_git()` now looks at tracked files only.
+- [x] `evals/baseline.json` written from the live results; `python -m evals.ci` passes in a clean venv without boto3 (replay equals live, recordings and results redacted, no account ID or user path).
+- [ ] Owner: sign off `expected.json` (section 3). If an answer changes, the committed `results/agent/2026-12-15.json` and `baseline.json` no longer match a replay, and CI fails. Re-scoring the recordings needs no model call, but there is no command for it yet: `evals.gates --write-baseline` accepts live results only, on purpose. Add a `--rescore` step then.
 
 **Checkpoint:** `results/agent/<date>.json` exists; replay equals live; recordings contain no `AKIA`, no e-mail; `manifest.json` carries the run cost (expected ≈ 0.15 USD, section 7).
 
@@ -311,7 +318,8 @@ Owner, to finish Phase 1:
 - [x] `evals/report.py`: the counts table as Markdown, for the README and the job summary.
 - [x] Local proof of the checkpoint: a recording with a changed request hash or a changed response makes `evals.ci` fail (tests).
 - [x] README: CI, limits of replay, answers 1, 2 and 5.
-- [ ] After the first live run: README results table, "Where the agent was wrong" (≥ 5 traces read, ≥ 2 failures), answers 3 and 4, cost of the run; a broken recording on a scratch branch fails `triage.yml` on GitHub.
+- [x] After the first live run: README results table, "Where the agent was wrong" (10 traces read, 5 kinds of failure), answers 3 and 4, cost of the run.
+- [ ] A broken recording on a scratch pull request fails `triage.yml` on GitHub (asks the owner first: the pull request and its commit stay public).
 
 **Checkpoint:** all acceptance checks of the brief (section 6) ticked; a deliberately broken recording in a scratch branch makes `triage.yml` fail.
 
