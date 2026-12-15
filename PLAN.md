@@ -5,7 +5,7 @@ names the root cause and proposes a class of action. It is boxed in by IAM (one 
 read-only replay tools, a policy table and a schema check, and it is measured against a 50-line
 rule script. CI never calls the model: it replays committed recordings.
 
-Status: Phase 1 done on 2026-12-15 (owner applied the bootstrap; `verify.ps1` and the smoke test pass); Phase 2 corpus and Phase 3 code done on 2026-12-14, Phase 3 checkpoint passed on 2026-12-15 (section 5, progress lists). Phase 4 done on 2026-12-15:
+Status: Phase 1 done on 2026-12-15 (owner applied the bootstrap; `verify.ps1` and the smoke test pass). Since 14:02 UTC the same day the role `rl-triage` belongs to `project46/bootstrap` (taken over by the owner, planned in `project46`; this state no longer holds it) and allows one more action, `bedrock-agentcore:InvokeGateway` on `rl-tools-cases-*` gateways: `verify.ps1` now reports 24 of 25 (README, "IAM proof"); Phase 2 corpus and Phase 3 code done on 2026-12-14, Phase 3 checkpoint passed on 2026-12-15 (section 5, progress lists). Phase 4 done on 2026-12-15:
 first live run recorded (`recordings/2026-12-15/`, 135 calls, 0.040 USD), baseline set, CI replays it. Phase 5 done on 2026-12-15, including its checkpoint
 (a broken recording fails `triage.yml`, PR #9). Open: the owner's sign-off of every `expected.json` (the live run went ahead on the owner's word before it;
 a changed answer needs a re-score of the recordings, no model call). Working folder: `C:\pokusy\project45`.
@@ -228,6 +228,7 @@ Owner, to finish Phase 1:
 - [x] `verify.ps1` → 25 of 25 PASS: one-hour sessions, trust only `claude-ro`, one inline policy with one statement (`bedrock:InvokeModel` on Nova Lite in `eu-north-1`), and the policy simulator denies Nova Micro, Nova Pro, Nova Lite in `eu-central-1`, the EU inference profile, streaming, `ListFoundationModels`, batch jobs, S3, SSM, EC2, `iam:PassRole`, `iam:CreateAccessKey` and `sts:AssumeRole`.
 - [x] `python smoke.py` → caller `assumed-role/rl-triage`, reply `OK.`, 7 input + 3 output tokens, 226 ms, 0.0000012 USD. `python smoke.py --model amazon.nova-micro-v1:0` → `AccessDeniedException` (HTTP 403): "no identity-based policy allows the bedrock:InvokeModel action".
 - [x] Create the GitHub repository and ruleset (section 3). The first `terraform` run (push to `main`) passed.
+- [x] Handover found by Claude on 2026-12-15 (read-only): `verify.ps1` failed on the policy name. CloudTrail: `project46/bootstrap`, applied by the owner at 14:02 UTC, re-tagged the role (`Repo=project46`), rewrote the trust statement (same `claude-ro` principal, new `Sid`), put the inline policy `rl-triage` with a second statement (`bedrock-agentcore:InvokeGateway` on `gateway/rl-tools-cases-*`) and deleted `invoke-one-model`. `project46` PLAN records the import and the `terraform state rm` of the four resources here; `terraform plan -lock=false` here shows 4 to add. Do not apply `project45/bootstrap` again: it would fail with `EntityAlreadyExists`. Nothing in AWS was changed by Claude.
 
 **Checkpoint:** `verify.ps1` all green; `python smoke.py --profile rl-triage` returns OK with token counts; `python smoke.py --profile rl-triage --model amazon.nova-micro-v1:0` fails with `AccessDeniedException` (proves the ARN restriction); `terraform.yml` passes on the PR.
 
@@ -335,7 +336,7 @@ Owner, to finish Phase 1:
 | README results table with counts for agent (both modes) and baseline | Phase 5 |
 | At least two failures documented | "Where the agent was wrong" section |
 | Cost of one full live run recorded | `manifest.json` + README |
-| `rl-triage` has no permission beyond `InvokeModel` on one model | `bootstrap/verify.ps1` output pasted into the README; smoke test against a second model denied |
+| `rl-triage` has no permission beyond `InvokeModel` on one model | `bootstrap/verify.ps1` output pasted into the README; smoke test against a second model denied. True for `project45` until 14:02 UTC on 2026-12-15 (25 of 25); since then the role belongs to `project46` and allows one AgentCore action more (24 of 25, README "IAM proof") |
 
 ---
 
