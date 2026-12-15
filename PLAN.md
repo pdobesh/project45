@@ -6,9 +6,9 @@ read-only replay tools, a policy table and a schema check, and it is measured ag
 rule script. CI never calls the model: it replays committed recordings.
 
 Status: Phase 1 done on 2026-12-15 (owner applied the bootstrap; `verify.ps1` and the smoke test pass); Phase 2 corpus and Phase 3 code done on 2026-12-14, Phase 3 checkpoint passed on 2026-12-15 (section 5, progress lists). Phase 4 done on 2026-12-15:
-first live run recorded (`recordings/2026-12-15/`, 135 calls, 0.040 USD), baseline set, CI replays it. Phase 5 done apart from two items: the owner's
-sign-off of every `expected.json` (the live run went ahead on the owner's word before it; a changed answer only needs a free replay) and a broken recording
-on a scratch pull request. Working folder: `C:\pokusy\project45`.
+first live run recorded (`recordings/2026-12-15/`, 135 calls, 0.040 USD), baseline set, CI replays it. Phase 5 done on 2026-12-15, including its checkpoint
+(a broken recording fails `triage.yml`, PR #9). Open: the owner's sign-off of every `expected.json` (the live run went ahead on the owner's word before it;
+a changed answer needs a re-score of the recordings, no model call). Working folder: `C:\pokusy\project45`.
 Repository: https://github.com/pdobesh/project45 (public, created 2026-12-13, default branch `main`).
 
 Plan written 2026-12-13. Facts marked *(checked 2026-12-13)* were read from the account with the
@@ -300,7 +300,8 @@ Owner, to finish Phase 1:
 - [x] First live run on 2026-12-15, on the owner's go-ahead ("pokracuj 2"); the `expected.json` sign-off had not happened yet. Three attempts:
   - 1st (commit `4aea7d0`): stopped after 2 runs on `ModelErrorException` ("Model produced invalid sequence as part of ToolUse") and aborted the whole evaluation. Fixed in `8018abc`: the error ends only its run as `escalate` (`model_error`), and greedy decoding plus `maxTokens 2000` per the Nova troubleshooting guide (M1). Its 2 runs used the old request and were moved to the gitignored `.scratch/`.
   - 2nd (`8018abc`): stopped after 3 runs on `ServiceUnavailableException` ("Service capacity limit has been reached"). Fixed in `c38bc0e`: retried like throttling (M4); `--resume` keeps earlier attempts in the manifest.
-  - 3rd (`c38bc0e`, `--resume`): replayed the 3 finished runs and completed the other 87. The manifest says `dirty: true` only because `git status` counted the untracked `recordings/` directory the run itself writes; `_git()` now looks at tracked files only.
+  - 3rd (`c38bc0e`, `--resume`): replayed the 3 finished runs and completed the other 87.
+  - The SHAs in `manifest.json` are the branch commits. The rebase merge of PR #8 gave them new SHAs on `main` with the same trees: `8018abc` = `f8d5464`, `c38bc0e` = `ba564f8`. The originals stay reachable through `refs/pull/8/head`. The manifest says `dirty: true` only because `git status` counted the untracked `recordings/` directory the run itself writes; `_git()` now looks at tracked files only.
 - [x] `evals/baseline.json` written from the live results; `python -m evals.ci` passes in a clean venv without boto3 (replay equals live, recordings and results redacted, no account ID or user path).
 - [ ] Owner: sign off `expected.json` (section 3). If an answer changes, the committed `results/agent/2026-12-15.json` and `baseline.json` no longer match a replay, and CI fails. Re-scoring the recordings needs no model call, but there is no command for it yet: `evals.gates --write-baseline` accepts live results only, on purpose. Add a `--rescore` step then.
 
@@ -319,7 +320,7 @@ Owner, to finish Phase 1:
 - [x] Local proof of the checkpoint: a recording with a changed request hash or a changed response makes `evals.ci` fail (tests).
 - [x] README: CI, limits of replay, answers 1, 2 and 5.
 - [x] After the first live run: README results table, "Where the agent was wrong" (10 traces read, 5 kinds of failure), answers 3 and 4, cost of the run.
-- [ ] A broken recording on a scratch pull request fails `triage.yml` on GitHub (asks the owner first: the pull request and its commit stay public).
+- [x] A broken recording on a scratch pull request fails `triage.yml` on GitHub. Done on 2026-12-15 with the owner's OK: draft PR #9 changed one recorded answer (`disk-02` single-shot run 1, `runbook_step` → `escalate`); the step "replay the latest recordings and gate the results" failed with `consistent_3of3` below the baseline and the replay differing from `results/agent/2026-12-15.json` (by_case, modes, runs). The PR was closed without merging and the branch deleted; GitHub keeps `refs/pull/9/head`.
 
 **Checkpoint:** all acceptance checks of the brief (section 6) ticked; a deliberately broken recording in a scratch branch makes `triage.yml` fail.
 
