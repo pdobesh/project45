@@ -140,7 +140,7 @@ def live(label: str, profile: str = "rl-triage", cases: list[str] | None = None,
     manifest = {
         "label": label, "status": "running", "started_at": _now(), "git": _git(),
         "model_id": bedrock.MODEL_ID, "region": bedrock.REGION, "profile": profile,
-        "inference": agent.INFERENCE, "max_calls_per_run": agent.MAX_CALLS, "max_tokens_per_run": agent.MAX_TOKENS_PER_RUN,
+        "inference": agent.INFERENCE, "additional_model_request_fields": agent.ADDITIONAL_FIELDS, "max_calls_per_run": agent.MAX_CALLS, "max_tokens_per_run": agent.MAX_TOKENS_PER_RUN,
         "quotas": {"on_demand_requests_per_minute": 10, "min_interval_s": bedrock.MIN_INTERVAL_S, "backoff_s": list(bedrock.BACKOFF_S)},
         "cases": cases, "modes": list(MODES), "runs": runs, "pricing": prices,
     }

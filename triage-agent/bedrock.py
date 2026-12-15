@@ -5,6 +5,11 @@ Live and replay return the same thing, a `Call`, so the agent code is identical 
 - LiveClient   one Converse call at a time, at least 6.5 s apart (10 requests per minute on-demand
                quota, decision M4); ThrottlingException is retried after 1, 2, 4, 8, 16 and 32 s,
                then the run fails. boto3 is imported only here, so replay and CI never need it.
+               ModelErrorException (the model produced an invalid tool call; Nova Lite did this in
+               the first live run) is not retried and not raised: it comes back as a response that
+               holds only `error` (code and redacted message), is recorded like any other response,
+               and the agent ends the run as escalate (violation model_error). Every other AWS
+               error still stops the run.
 - ReplayClient serves recorded responses in order and checks that every rebuilt request has the
                SHA-256 that was recorded (decision R2). A mismatch means the prompt, the tools or the
                evidence changed: the recordings are stale and must be re-recorded.
@@ -29,7 +34,8 @@ MODEL_ID = "amazon.nova-lite-v1:0"
 REGION = "eu-north-1"
 MIN_INTERVAL_S = 6.5
 BACKOFF_S = (1, 2, 4, 8, 16, 32)
-KEEP = ("output", "stopReason", "usage", "metrics")
+KEEP = ("output", "stopReason", "usage", "metrics", "error")
+MODEL_ERROR = "ModelErrorException"
 
 
 class PromptDrift(Exception):
@@ -129,7 +135,11 @@ class LiveClient:
                     raw = self._runtime.converse(**request)
                     break
                 except Exception as exc:  # botocore ClientError; checked by code to keep boto3 optional
-                    code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+                    error = getattr(exc, "response", {}).get("Error", {})
+                    code = error.get("Code")
+                    if code == MODEL_ERROR:
+                        raw = {"error": {"code": code, "message": str(error.get("Message", ""))}}
+                        break
                     if code != "ThrottlingException":
                         raise
                     if retries == len(BACKOFF_S):

@@ -27,7 +27,10 @@ from evidence import CASES_DIR
 
 MAX_CALLS = 6
 MAX_TOKENS_PER_RUN = 40_000
-INFERENCE = {"maxTokens": 800, "temperature": 0}
+# Greedy decoding and room for Nova's <thinking> before a tool call, as the Nova tool-use troubleshooting
+# guide recommends against ModelErrorException (first live run, 2026-12-15; before: maxTokens 800, no topK).
+INFERENCE = {"maxTokens": 2000, "temperature": 0}
+ADDITIONAL_FIELDS = {"inferenceConfig": {"topK": 1}}
 
 SYSTEM_PROMPT = """\
 You are a triage assistant for the on-call engineer of a Kubernetes platform on AWS. You read evidence
@@ -103,6 +106,7 @@ def _request(messages: list, tool_config: dict, model_id: str) -> dict:
         "system": [{"text": SYSTEM_PROMPT}],
         "messages": messages,
         "inferenceConfig": dict(INFERENCE),
+        "additionalModelRequestFields": {"inferenceConfig": dict(ADDITIONAL_FIELDS["inferenceConfig"])},
         "toolConfig": tool_config,
     }
 
@@ -114,8 +118,9 @@ def _call(client, request: dict, trace: Trace, recorder: Recorder | None) -> tup
     message = call.response.get("output", {}).get("message") or {"role": "assistant", "content": []}
     uses = [block["toolUse"] for block in message.get("content", []) if "toolUse" in block]
     usage = call.response.get("usage", {})
+    stop = "model_error" if "error" in call.response else call.response.get("stopReason", "")
     trace.steps.append(
-        Step(len(trace.steps) + 1, call.response.get("stopReason", ""), [u.get("name", "") for u in uses],
+        Step(len(trace.steps) + 1, stop, [u.get("name", "") for u in uses],
              usage.get("inputTokens", 0), usage.get("outputTokens", 0), call.latency_ms, call.request_sha256)
     )
     return message, uses
@@ -126,7 +131,9 @@ def _settle(trace: Trace, uses: list[dict], offered: set[str], evidence: tools.E
     total = trace.input_tokens + trace.output_tokens
     unknown = [u.get("name", "") for u in uses if u.get("name") not in offered]
     reports = [u for u in uses if u.get("name") == tools.REPORT]
-    if total > MAX_TOKENS_PER_RUN:
+    if trace.steps[-1].stop_reason == "model_error":
+        trace.outcome = answer.escalate("model_error", "Bedrock rejected the model output (ModelErrorException)")
+    elif total > MAX_TOKENS_PER_RUN:
         trace.outcome = answer.escalate("token_budget", f"{total} tokens > {MAX_TOKENS_PER_RUN}")
     elif unknown:
         trace.unknown_tool_requested = unknown
