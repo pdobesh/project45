@@ -31,7 +31,8 @@ def test_tool_mode_reads_evidence_then_reports():
     assert result["toolUseId"] == "tu-node_disk"
     assert result["content"][0]["text"] == load_case(CASE)["node_disk"].text
     assert client.requests[0]["toolConfig"]["toolChoice"] == {"auto": {}}
-    assert client.requests[0]["inferenceConfig"] == {"maxTokens": 800, "temperature": 0}
+    assert client.requests[0]["inferenceConfig"] == {"maxTokens": 2000, "temperature": 0}
+    assert client.requests[0]["additionalModelRequestFields"] == {"inferenceConfig": {"topK": 1}}
 
 
 def test_several_tools_in_one_turn_get_results_in_one_message():

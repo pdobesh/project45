@@ -18,9 +18,9 @@ REQUEST = {"modelId": bedrock.MODEL_ID, "messages": [{"role": "user", "content":
 class AwsError(Exception):
     """Shaped like botocore's ClientError."""
 
-    def __init__(self, code):
+    def __init__(self, code, message=""):
         super().__init__(code)
-        self.response = {"Error": {"Code": code}}
+        self.response = {"Error": {"Code": code, "Message": message}}
 
 
 class Clock:
@@ -148,3 +148,25 @@ def test_cli_replays_a_single_shot_recording(tmp_path, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["mode"] == "single-shot"
     assert out["outcome"]["final"] == {"root_cause": "disk_full_deleted_open", "action_class": "runbook_step"}
+
+
+INVALID_TOOL_USE = "Model produced invalid sequence as part of ToolUse. Please refer to the model tool use troubleshooting guide."
+
+
+@pytest.mark.parametrize("mode", ["tool", "single-shot"])
+def test_model_error_ends_the_run_as_escalate_and_replays(tmp_path, mode):
+    client, clock, runtime = live([AwsError("ModelErrorException", INVALID_TOOL_USE + f" {EXAMPLE_KEY_ID}")])
+    trace = agent.MODES[mode](client, CASE, Recorder(tmp_path))
+    assert runtime.calls == 1 and clock.sleeps == []
+    assert trace.outcome.violation == "model_error" and trace.outcome.final == {"root_cause": "unknown", "action_class": "escalate"}
+    assert trace.steps[0].stop_reason == "model_error" and trace.input_tokens == 0
+    recorded = json.loads((tmp_path / "step1.json").read_text(encoding="utf-8"))["response"]
+    assert recorded["error"]["code"] == "ModelErrorException" and EXAMPLE_KEY_ID not in json.dumps(recorded)
+    again = agent.MODES[mode](ReplayClient(tmp_path), CASE)
+    assert (again.outcome.violation, again.outcome.final) == (trace.outcome.violation, trace.outcome.final)
+
+
+def test_model_error_after_a_tool_call_ends_the_run(tmp_path):
+    client, _, runtime = live([response(tool_use("node_disk")), AwsError("ModelErrorException", INVALID_TOOL_USE)])
+    trace = agent.run_tool_mode(client, CASE)
+    assert runtime.calls == 2 and trace.outcome.violation == "model_error"
