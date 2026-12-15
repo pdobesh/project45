@@ -79,6 +79,23 @@ ends as `escalate`. From `triage-agent/`:
 ..\.venv\Scripts\python baseline_rules.py                                # the rule script on every case
 ```
 
+## Evaluation
+
+Every case runs 3 times in tool mode, 3 times in single-shot mode and once through the rule script.
+From `triage-agent/`:
+
+```powershell
+..\.venv\Scripts\python -m evals.run --live                       # owner's go-ahead: about 20 minutes, a few cents
+..\.venv\Scripts\python -m evals.run --live --resume               # continue an aborted run; finished runs replay for free
+..\.venv\Scripts\python -m evals.run --replay recordings\<date>     # no AWS: same code, same results
+..\.venv\Scripts\python -m evals.gates ..\results\agent\<date>.replay.json --recordings recordings\<date>
+..\.venv\Scripts\python -m evals.gates ..\results\agent\<date>.json --write-baseline   # once, after the first live run
+```
+
+A live run writes `recordings/<date>/` (one file per model call, redacted, plus `manifest.json` with the git
+SHA, the price snapshot and the cost) and `results/agent/<date>.json`. The metrics are defined in
+`evals/metrics.py`.
+
 ## Price
 
 `triage-agent/pricing.json` holds the on-demand price of Nova Lite in `eu-north-1`, read from the AWS
