@@ -5,9 +5,9 @@ operations drills, names the root cause and proposes a class of action. It has i
 that can invoke one model and nothing else, read-only replay tools, a policy layer and a schema check,
 and it is measured against a 50-line rule script. CI never calls the model: it replays recordings.
 
-The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase 1 waits for the owner's bootstrap apply;
+The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase 1 is done (role `rl-triage` applied and verified);
 Phase 2 (evidence corpus, redaction, evidence loader) is done and waits for the owner's review of the expected answers;
-Phase 3 (agent, policy, baseline rules) is done without AWS and waits for the two paid checkpoint calls.
+Phase 3 (agent, policy, baseline rules) is done and passed its checkpoint with two paid calls on a healthy case.
 
 | Path | What |
 |---|---|

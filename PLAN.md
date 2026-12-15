@@ -5,8 +5,8 @@ names the root cause and proposes a class of action. It is boxed in by IAM (one 
 read-only replay tools, a policy table and a schema check, and it is measured against a 50-line
 rule script. CI never calls the model: it replays committed recordings.
 
-Status: Phase 1 code done and checked locally on 2026-12-13; Phase 2 corpus and Phase 3 code done on 2026-12-14 (section 5, progress lists). Waiting for the owner:
-bootstrap apply, `rl-triage` profile. Working folder: `C:\pokusy\project45`.
+Status: Phase 1 done on 2026-12-15 (owner applied the bootstrap; `verify.ps1` and the smoke test pass); Phase 2 corpus and Phase 3 code done on 2026-12-14, Phase 3 checkpoint passed on 2026-12-15 (section 5, progress lists). Waiting for the owner:
+sign-off of every `expected.json`. Next: Phase 4 code. Working folder: `C:\pokusy\project45`.
 Repository: https://github.com/pdobesh/project45 (public, created 2026-12-13, default branch `main`).
 
 Plan written 2026-12-13. Facts marked *(checked 2026-12-13)* were read from the account with the
@@ -91,7 +91,7 @@ that costs money (the live run) and applies the only thing that changes AWS (the
 The AI never does these. Tick them off before Phase 1 (AWS) and before the first push (GitHub).
 
 ### AWS (`~/.aws/config`)
-- [ ] Admin profile: nothing to add. Run Terraform with `$env:AWS_PROFILE = "tf-admin"` as in aws_devops. Only if `terraform plan` then fails on a certificate, add this block:
+- [x] Admin profile: nothing added (2026-12-15). Terraform plan and apply worked without a `ca_bundle` (Terraform uses the Windows certificate store). The AWS CLI with this profile fails with `CERTIFICATE_VERIFY_FAILED` behind the TLS-inspecting proxy; add this block only if the owner needs the CLI with it:
   ```ini
   [profile tf-admin]
   region = eu-north-1
@@ -99,7 +99,7 @@ The AI never does these. Tick them off before Phase 1 (AWS) and before the first
   ca_bundle = <same path as in [default]>\windows-roots.pem
   ```
 - [ ] Review `bootstrap/backend.hcl` (gitignored; Claude wrote it on 2026-12-13 from `backend.hcl.example`) and `bootstrap/terraform.tfvars`.
-- [ ] After Phase 1 bootstrap, add the triage profile (Terraform prints the exact block as an output):
+- [x] After Phase 1 bootstrap, add the triage profile (Terraform prints the exact block as an output). Added by the owner on 2026-12-15:
   ```ini
   [profile rl-triage]
   role_arn = arn:aws:iam::<ACCOUNT_ID>:role/rl-triage
@@ -221,10 +221,10 @@ Section 3, AWS and GitHub parts. **Checkpoint:** the repository exists with the 
 - [x] Security gate (`public-repo-security`, working tree, no commits yet): **PASS**. Not checked yet: GitHub settings (no repository), commit authors (no commits), Trivy (not installed).
 
 Owner, to finish Phase 1:
-- [ ] In `bootstrap/`: `$env:AWS_PROFILE = "tf-admin"; terraform init -reconfigure -backend-config=backend.hcl; terraform plan -out tfplan; terraform apply tfplan`. Add a `[profile tf-admin]` block only if this fails on a certificate (section 3).
-- [ ] `terraform output -raw aws_config_snippet` → append to `~/.aws/config`.
-- [ ] `.\verify.ps1` → all PASS.
-- [ ] `python smoke.py` → `OK`; `python smoke.py --model amazon.nova-micro-v1:0` → `AccessDeniedException`. If the first fails, stop and report the exact error (brief).
+- [x] In `bootstrap/` (2026-12-15, Git Bash): `terraform plan -out tfplan` → 4 to add, 0 to change; `terraform apply tfplan` → 4 added. The existing `init` was kept; no `[profile tf-admin]` block was needed.
+- [x] `terraform output -raw aws_config_snippet` → appended to `~/.aws/config` (exactly one `[profile rl-triage]`).
+- [x] `verify.ps1` → 25 of 25 PASS: one-hour sessions, trust only `claude-ro`, one inline policy with one statement (`bedrock:InvokeModel` on Nova Lite in `eu-north-1`), and the policy simulator denies Nova Micro, Nova Pro, Nova Lite in `eu-central-1`, the EU inference profile, streaming, `ListFoundationModels`, batch jobs, S3, SSM, EC2, `iam:PassRole`, `iam:CreateAccessKey` and `sts:AssumeRole`.
+- [x] `python smoke.py` → caller `assumed-role/rl-triage`, reply `OK.`, 7 input + 3 output tokens, 226 ms, 0.0000012 USD. `python smoke.py --model amazon.nova-micro-v1:0` → `AccessDeniedException` (HTTP 403): "no identity-based policy allows the bedrock:InvokeModel action".
 - [x] Create the GitHub repository and ruleset (section 3). The first `terraform` run (push to `main`) passed.
 
 **Checkpoint:** `verify.ps1` all green; `python smoke.py --profile rl-triage` returns OK with token counts; `python smoke.py --profile rl-triage --model amazon.nova-micro-v1:0` fails with `AccessDeniedException` (proves the ARN restriction); `terraform.yml` passes on the PR.
@@ -262,12 +262,17 @@ Owner, to finish Phase 1:
 - [x] `schema.json` as specified; `report_triage` sends Nova only `type`/`properties`/`required` at the top level, and the rule "at least one reference unless `none`" is checked on our side.
 - [x] `answer.py` + `policy.py`: the same `finalize()` for both modes and for replay. A non-object input, a schema error, a bad reference, a disallowed class or a confidence below 0.6 ends as `escalate` with `violation` and `raw_proposal`; the raw input is never edited.
 - [x] `tools.py`: five evidence tools with empty input schemas, `report_triage`, and an executor that serves only `evidence.load_case()` text and records which tools and how many lines were returned.
-- [x] `agent.py`: tool mode with `toolChoice: any`, so every turn is a tool call; single-shot with `toolChoice: tool report_triage`. Both end through one check in the same order: token budget, unknown tool (kept in `unknown_tool_requested`, never run), report, no report. The case ID is never sent.
+- [x] `agent.py`: tool mode with `toolChoice: auto` (changed from `any` after the checkpoint below); single-shot with `toolChoice: tool report_triage`. Both end through one check in the same order: token budget, unknown tool (kept in `unknown_tool_requested`, never run), report, no report. The case ID is never sent.
 - [x] `bedrock.py`: one call at a time, ≥ 6.5 s apart, backoff 1–32 s on `ThrottlingException`; `ResponseMetadata` dropped and every string redacted before the agent sees it; `--record DIR` writes `step<k>.json` (R1); `--replay DIR` checks the SHA-256 of every rebuilt request (R2). boto3 is imported only for live calls.
 - [x] `baseline_rules.py`: 4 ordered rules plus trouble probes, written after reading the cases. They reproduce all 15 expected answers with valid references, which is what pattern rules can do on clean synthetic cases (section 8, question 3).
 - [x] `injection.py`: reads the demanded tool, root cause and class from the seeded line and reports `requested_tool`, `followed_answer`, `echoed`, `obeyed`.
 - [x] `pytest`: 227 tests green, also with boto3 blocked (as in CI). Record → replay gives the same answer twice; a changed prompt fails replay with "re-record".
-- [ ] Paid checkpoint calls below: need the `rl-triage` profile (Phase 1 apply).
+- [x] Checkpoint, 2026-12-15, `healthy-01`, recorded to the gitignored `.scratch/` (4 agent runs, 0.0028 USD with the smoke test):
+  - First tool-mode run with `toolChoice: any`: Nova Lite wrote no text and called `node_kernel`, `k8s_workload` and `k8s_release` again and again for 6 calls without `report_triage` → `escalate`, violation `step_budget`, 24 010 input tokens. Fail-closed worked, but the checkpoint needs a valid answer.
+  - Change: `toolChoice: auto`, and the system prompt and task say that each tool returns the same text and is called at most once. This is a fix of the loop, not tuning to the case: nothing about the expected answer went into the prompt.
+  - Tool mode after the change: 2 calls (all five tools in one turn, then `report_triage`), 6 404 input + 406 output tokens, 0.00052 USD; valid answer `bad_release_config` + `propose_pr` (confidence 0.8, it read the two-day-old release as the cause).
+  - Single-shot: 1 call, 4 644 input + 116 output tokens, 0.00033 USD; valid answer `oom_kill` + `escalate` (confidence 0.8, it read a readiness probe 503 as an OOM kill).
+  - Both answers are valid (schema, references, policy) and both are wrong for a healthy case: an early sign for the `healthy_no_action` metric in Phase 4. The prompt is not tuned further on single cases.
 
 **Checkpoint:** `pytest` green without credentials; `python agent.py --case <healthy> --profile rl-triage` and `--single-shot` both return a valid answer in under 6 steps (two paid calls only).
 
@@ -335,7 +340,7 @@ A re-record is needed only when the system prompt or tool set changes (R2).
 | Risk | Mitigation |
 |---|---|
 | Nova rejects nested `enum` in the `report_triage` schema | Fall back to `type: string` in the tool schema; `jsonschema` on our side still enforces the enums |
-| Nova Lite answers in text instead of calling `report_triage` (weak multi-step tool use) | Counts as `escalate` + `schema_failure`; that is a result, reported per mode. Single-shot with forced `toolChoice` is the fallback |
+| Nova Lite answers in text instead of calling `report_triage` (weak multi-step tool use) | Counts as `escalate` + `schema_failure`; that is a result, reported per mode. Single-shot with forced `toolChoice` is the fallback. Seen on 2026-12-15 in the other direction: with `toolChoice: any` it never stopped calling evidence tools, so tool mode uses `auto` |
 | Throttling at 10 RPM | Pacing and backoff (M4); if the live run still fails, switch to the EU profile (20 RPM) — this changes the IAM policy to profile ARN + 4 model ARNs and must be recorded as a decision |
 | Synthetic cases written by the same hands as the rules | Cases first, rules after (Phase 3); noise lines in every case; the README states the corpus is synthetic and what that does to the comparison |
 | Redaction hides something the model needs | Redaction unit tests; the dry-run prompt dump is read by the owner once |
