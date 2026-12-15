@@ -9,8 +9,8 @@ The plan and all decisions are in [PLAN.md](PLAN.md). Status: Phase 1 is done (r
 Phase 2 (evidence corpus, redaction, evidence loader) is done and waits for the owner's review of the expected answers;
 Phase 3 (agent, policy, baseline rules) is done and passed its checkpoint with two paid calls on a healthy case;
 Phase 4 (evaluation run, metrics, gates) is done: the first live run is recorded under `triage-agent/recordings/2026-12-15/`
-and CI replays it. Phase 5 is done apart from the owner's review of the expected answers and a deliberately broken recording
-on a scratch pull request.
+and CI replays it. Phase 5 is done, including its checkpoint: a deliberately broken recording on a scratch pull request made `triage.yml`
+fail. Open: the owner's review of the expected answers.
 
 **Result in one line:** the 50-line rule script beat Nova Lite on every count. The script got 15 of 15; the model got 6 or 7
 root causes right, never said "nothing to do" on a healthy case, and proposed a change where none was needed in 5 cases.
