@@ -2,6 +2,7 @@
 
     python -m evals.run --live [--profile rl-triage] [--label 2026-12-15] [--runs 3] [--cases ID ...] [--resume]
     python -m evals.run --replay recordings/<label> [--out PATH] [--allow-prompt-drift]
+    python -m evals.run --rescore recordings/<label>
 
 Live: one client for the whole run, so pacing spans runs (M4). Every call is recorded as
 recordings/<label>/<case>/<mode>/run<n>/step<k>.json (R1), with manifest.json next to them: model,
@@ -12,6 +13,14 @@ manifest says "aborted", and --resume replays the finished runs for free and con
 Replay: the same code with one ReplayClient per run directory. A changed request (R2) or a recording
 the agent no longer uses up fails the replay with "re-record". Results: ../results/agent/<label>.replay.json,
 equal to the live results except `source` and `generated_at`.
+
+Rescore: after an expected answer changed (the owner's review of casegen/review.md), score the recorded
+runs again and rewrite the committed live results. No model call. Every request is rebuilt and must still
+match its recorded hash: a changed prompt, tool or evidence text fails with "re-record". The hash covers
+the request only; the code that turns a recorded response into an outcome (answer.py, policy.py,
+metrics.py) is not covered, so a change there shows in the git diff of the results. Every change that is
+written is printed and recorded in the manifest's `rescored` entry. The results keep `source: live` (the
+answers are from the live run). The baseline is then rewritten by hand: evals.gates --write-baseline.
 """
 
 from __future__ import annotations
@@ -132,6 +141,10 @@ def live(label: str, profile: str = "rl-triage", cases: list[str] | None = None,
     root = Path(recordings) / label
     if root.exists() and not resume:
         raise SystemExit(f"{root} exists: pass --resume to continue it or --label for a new run")
+    if resume and (root / "manifest.json").exists():
+        status = json.loads((root / "manifest.json").read_text(encoding="utf-8")).get("status")
+        if status == "complete":
+            raise SystemExit(f"{root} is complete: --resume would rewrite finished results; use --rescore or --replay")
     cases = cases or all_cases(cases_dir)
     prices = pricing.load()
     if (prices["model_id"], prices["region"]) != (bedrock.MODEL_ID, bedrock.REGION):
@@ -189,20 +202,95 @@ def live(label: str, profile: str = "rl-triage", cases: list[str] | None = None,
     return path
 
 
-def replay(root: Path, out: Path | None = None, allow_drift: bool = False, cases_dir: Path = CASES_DIR,
-           results: Path = RESULTS) -> Path:
-    root = Path(root)
+def _complete_manifest(root: Path) -> dict:
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     if manifest["status"] != "complete":
         raise SystemExit(f"{root}: manifest status is {manifest['status']!r}, not complete")
+    return manifest
+
+
+def _score(root: Path, manifest: dict, cases_dir: Path, allow_drift: bool) -> tuple[list[dict], list]:
     records, drift = [], []
     for case, mode, n in plan(manifest["cases"], manifest["modes"], manifest["runs"]):
         records.append(_replay_run(root / case / mode / f"run{n}", case, mode, n, cases_dir, allow_drift, drift))
         if n == manifest["runs"] and mode == manifest["modes"][-1]:
             records.append(baseline_record(case, cases_dir))
+    return records, drift
+
+
+def replay(root: Path, out: Path | None = None, allow_drift: bool = False, cases_dir: Path = CASES_DIR,
+           results: Path = RESULTS) -> Path:
+    root = Path(root)
+    manifest = _complete_manifest(root)
+    records, drift = _score(root, manifest, cases_dir, allow_drift)
     path = Path(out) if out else Path(results) / f"{manifest['label']}.replay.json"
     _write_json(path, _results(records, manifest["cases"], cases_dir, manifest, "replay", drift))
     return path
+
+
+def count_changes(old: dict, new: dict) -> list[str]:
+    """Counts that differ between two results files, as `mode: count old -> new`."""
+    changes = []
+    for mode in sorted(set(old["modes"]) | set(new["modes"])):
+        before = old["modes"].get(mode, {}).get("counts", {})
+        after = new["modes"].get(mode, {}).get("counts", {})
+        changes += [f"{mode}: {key} {before.get(key)} -> {after.get(key)}"
+                    for key in sorted(set(before) | set(after)) if before.get(key) != after.get(key)]
+    return changes
+
+
+def result_changes(old: dict, new: dict) -> list[str]:
+    """Everything that differs between two results files except `generated_at` and `source`.
+
+    Counts come first as `mode: count old -> new`; then other per-mode figures, individual runs (by
+    case, mode and run, with the fields that differ), `by_case.<case>` and the remaining top-level keys.
+    Empty exactly when the two files are equal apart from those two keys.
+    """
+    changes = count_changes(old, new)
+    for mode in sorted(set(old["modes"]) | set(new["modes"])):
+        a, b = old["modes"].get(mode, {}), new["modes"].get(mode, {})
+        changes += [f"{mode}: {key} changed" for key in sorted(set(a) | set(b)) if key != "counts" and a.get(key) != b.get(key)]
+    by_key = lambda results: {(r["case"], r["mode"], r["run"]): r for r in results["runs"]}  # noqa: E731
+    before, after = by_key(old), by_key(new)
+    for key in sorted(set(before) | set(after)):
+        a, b = before.get(key, {}), after.get(key, {})
+        if a != b:
+            fields = sorted(f for f in set(a) | set(b) if a.get(f) != b.get(f))
+            changes.append(f"{key[0]} {key[1]} run{key[2]}: {', '.join(fields)} changed")
+    for key in sorted((set(old) | set(new)) - {"modes", "runs", "generated_at", "source"}):
+        a, b = old.get(key), new.get(key)
+        if a == b:
+            continue
+        if isinstance(a, dict) and isinstance(b, dict):
+            changes += [f"{key}.{sub} changed" for sub in sorted(set(a) | set(b)) if a.get(sub) != b.get(sub)]
+        else:
+            changes.append(f"{key} changed")
+    return changes
+
+
+def rescore(root: Path, cases_dir: Path = CASES_DIR, results: Path = RESULTS) -> tuple[Path, list[str]]:
+    """Score the recorded runs against the current expected answers and rewrite the live results.
+
+    Returns the results path and every change it wrote (`result_changes`). Writes nothing, and returns
+    no changes, when the new results equal the committed ones.
+    """
+    root = Path(root)
+    manifest = _complete_manifest(root)
+    path = Path(results) / f"{manifest['label']}.json"
+    if not path.exists():
+        raise SystemExit(f"{path} does not exist: rescore updates committed live results")
+    old = json.loads(path.read_text(encoding="utf-8"))
+    if old.get("source") != "live":
+        raise SystemExit(f"{path} is not a live results file")
+    records, drift = _score(root, manifest, cases_dir, allow_drift=False)
+    new = _results(records, manifest["cases"], cases_dir, manifest, "live", drift)
+    changes = result_changes(old, new)
+    if not changes:
+        return path, []
+    _write_json(path, new)
+    manifest["rescored"] = manifest.get("rescored", []) + [{"at": new["generated_at"], "git": _git(), "changed": changes}]
+    _write_json(root / "manifest.json", manifest)
+    return path, changes
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -210,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
     how = parser.add_mutually_exclusive_group(required=True)
     how.add_argument("--live", action="store_true", help="call Bedrock (costs money; owner's go-ahead)")
     how.add_argument("--replay", type=Path, metavar="DIR", help="replay recordings/<label>")
+    how.add_argument("--rescore", type=Path, metavar="DIR", help="score recordings/<label> again after an expected answer changed")
     parser.add_argument("--profile", default="rl-triage")
     parser.add_argument("--label", default=datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     parser.add_argument("--runs", type=int, default=RUNS)
@@ -221,6 +310,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.live:
             path = live(args.label, args.profile, args.cases, args.runs, args.resume)
+        elif args.rescore:
+            path, changes = rescore(args.rescore)
+            print("\n".join(f"changed {c}" for c in changes) or "results unchanged; nothing written")
         else:
             path = replay(args.replay, args.out, args.allow_prompt_drift)
     except (bedrock.PromptDrift, ReplayMismatch) as exc:

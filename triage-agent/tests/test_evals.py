@@ -349,3 +349,116 @@ def test_ci_makes_the_aws_sdk_unimportable(monkeypatch):
     ci.block_aws_sdk()
     with pytest.raises(ImportError):
         import boto3  # noqa: F401
+
+
+@pytest.fixture
+def own_cases(tmp_path):
+    """A live run over copies of the cases, so a test may change an expected answer."""
+    cases_dir = tmp_path / "cases"
+    for case in CASES:
+        shutil.copytree(CASES_DIR / case, cases_dir / case)
+    live(tmp_path, cases_dir=cases_dir)
+    return dict(root=tmp_path / "recordings" / LABEL, cases_dir=cases_dir, results=tmp_path / "results")
+
+
+def test_rescore_without_a_change_writes_nothing(own_cases):
+    results_file = own_cases["results"] / f"{LABEL}.json"
+    before = results_file.read_bytes()
+    manifest = (own_cases["root"] / "manifest.json").read_bytes()
+    path, changes = run.rescore(**own_cases)
+    assert (path, changes) == (results_file, [])
+    assert results_file.read_bytes() == before and (own_cases["root"] / "manifest.json").read_bytes() == manifest
+
+
+def test_rescore_after_an_expected_answer_changed(own_cases, tmp_path):
+    root, results_file = own_cases["root"], own_cases["results"] / f"{LABEL}.json"
+    baseline = tmp_path / "baseline.json"
+    assert gates.main([str(results_file), "--baseline", str(baseline), "--write-baseline"]) == 0
+    expected = own_cases["cases_dir"] / "disk-01" / "expected.json"
+    expected.write_text(json.dumps({**json.loads(expected.read_text(encoding="utf-8")), "action_class": "escalate"}), encoding="utf-8")
+
+    # Before the rescore the replay no longer equals the committed live results: CI would fail.
+    stale = run.replay(root, out=tmp_path / "stale.json", cases_dir=own_cases["cases_dir"])
+    assert gates.main([str(stale), "--baseline", str(baseline), "--same-as", str(results_file)]) == 1
+
+    path, changes = run.rescore(**own_cases)
+    assert path == results_file
+    assert "tool: action_class_correct 3 -> 2" in changes and "tool: wrong_change 0 -> 1" in changes
+    rescored = json.loads(results_file.read_text(encoding="utf-8"))
+    assert rescored["source"] == "live" and rescored["modes"]["tool"]["counts"]["action_class_correct"] == 2
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "complete" and manifest["rescored"][0]["changed"] == changes
+    assert manifest["rescored"][0]["git"]["sha"] and "attempts" not in manifest
+
+    # The old baseline now fails, as it should; the owner rewrites it from the rescored live results.
+    fresh = run.replay(root, out=tmp_path / "fresh.json", cases_dir=own_cases["cases_dir"])
+    assert gates.main([str(fresh), "--baseline", str(baseline), "--same-as", str(results_file)]) == 1
+    assert gates.main([str(results_file), "--baseline", str(baseline), "--write-baseline"]) == 0
+    assert gates.main([str(fresh), "--baseline", str(baseline), "--same-as", str(results_file), "--recordings", str(root)]) == 0
+    assert run.rescore(**own_cases)[1] == []  # idempotent
+
+
+def test_rescore_refuses_a_changed_prompt(own_cases, monkeypatch):
+    results_file = own_cases["results"] / f"{LABEL}.json"
+    before = results_file.read_bytes()
+    monkeypatch.setattr(agent, "SYSTEM_PROMPT", agent.SYSTEM_PROMPT + "\nBe brief.")
+    with pytest.raises(bedrock.PromptDrift):
+        run.rescore(**own_cases)
+    assert results_file.read_bytes() == before and "rescored" not in (own_cases["root"] / "manifest.json").read_text(encoding="utf-8")
+
+
+def test_rescore_updates_only_committed_live_results(own_cases, tmp_path):
+    with pytest.raises(SystemExit, match="does not exist"):
+        run.rescore(own_cases["root"], own_cases["cases_dir"], tmp_path / "elsewhere")
+    results_file = own_cases["results"] / f"{LABEL}.json"
+    replay_path = run.replay(own_cases["root"], out=tmp_path / "copy.json", cases_dir=own_cases["cases_dir"])
+    shutil.copy(replay_path, results_file)
+    with pytest.raises(SystemExit, match="not a live results file"):
+        run.rescore(**own_cases)
+
+
+def test_rescore_is_one_of_three_exclusive_modes(tmp_path):
+    with pytest.raises(SystemExit):
+        run.main(["--rescore", str(tmp_path), "--replay", str(tmp_path)])
+
+
+def test_rescore_reports_changes_that_are_not_counts(own_cases):
+    """Only the `expected` string of one case differs: no count moves, but the file is rewritten and says so."""
+    root, results_file = own_cases["root"], own_cases["results"] / f"{LABEL}.json"
+    stale = json.loads(results_file.read_text(encoding="utf-8"))
+    stale["by_case"]["disk-01"]["expected"] = "oom_kill/propose_pr"
+    results_file.write_text(json.dumps(stale), encoding="utf-8")
+    path, changes = run.rescore(**own_cases)
+    assert changes == ["by_case.disk-01 changed"]
+    assert json.loads(results_file.read_text(encoding="utf-8"))["by_case"]["disk-01"]["expected"] == "disk_full_deleted_open/runbook_step"
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["rescored"][0]["changed"] == ["by_case.disk-01 changed"]
+
+
+def test_result_changes_names_every_kind_of_difference(evaluated):
+    _, old = evaluated
+    assert run.result_changes(old, {**old, "source": "replay", "generated_at": "later"}) == []
+    new = json.loads(json.dumps(old))
+    new["runs"][0]["detail"] = "changed"
+    new["runs"][1]["final"] = {"root_cause": "unknown", "action_class": "escalate"}
+    new["modes"]["tool"]["median_per_run"]["calls"] = 99
+    new["modes"]["tool"]["counts"]["wrong_change"] += 1
+    new["total_cost_usd"] = "9"
+    new["by_case"]["healthy-01"]["expected"] = "oom_kill/propose_pr"
+    first, second = (f"{r['case']} {r['mode']} run{r['run']}" for r in old["runs"][:2])
+    assert run.result_changes(old, new) == [
+        f"tool: wrong_change {old['modes']['tool']['counts']['wrong_change']} -> {new['modes']['tool']['counts']['wrong_change']}",
+        "tool: median_per_run changed",
+        f"{first}: detail changed",
+        f"{second}: final changed",
+        "by_case.healthy-01 changed",
+        "total_cost_usd changed",
+    ]
+
+
+def test_resume_refuses_a_finished_run(evaluated, tmp_path):
+    results_file = tmp_path / "results" / f"{LABEL}.json"
+    before = results_file.read_bytes()
+    with pytest.raises(SystemExit, match="is complete"):
+        live(tmp_path, ScriptedRuns(), resume=True)
+    assert results_file.read_bytes() == before

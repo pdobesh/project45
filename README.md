@@ -146,6 +146,7 @@ From `triage-agent/`:
 ..\.venv\Scripts\python -m evals.run --live                       # owner's go-ahead: about 20 minutes, a few cents
 ..\.venv\Scripts\python -m evals.run --live --resume               # continue an aborted run; finished runs replay for free
 ..\.venv\Scripts\python -m evals.run --replay recordings\<date>     # no AWS: same code, same results
+..\.venv\Scripts\python -m evals.run --rescore recordings\<date>    # no AWS: after an expected answer changed
 ..\.venv\Scripts\python -m evals.gates ..\results\agent\<date>.replay.json --recordings recordings\<date>
 ..\.venv\Scripts\python -m evals.gates ..\results\agent\<date>.json --write-baseline   # once, after the first live run
 ..\.venv\Scripts\python -m evals.report ..\results\agent\<date>.json   # the counts table as Markdown
@@ -217,9 +218,22 @@ Results `2026-12-15` (live): `amazon.nova-lite-v1:0` in `eu-north-1`, prices of 
 | median cost USD per run | | 0.000566 | 0.000432 | 0.000000 |
 | total cost USD | | 0.022754 | 0.017632 | 0.000000 |
 
-The expected answers come from the case specs and still wait for the owner's review (`casegen/review.md`). If one changes,
-`python -m evals.run --replay recordings/2026-12-15` recomputes every count without a model call; the committed results
-file and `baseline.json` then have to be regenerated from it (PLAN.md, Phase 4).
+The expected answers come from the case specs and still wait for the owner's review (`casegen/review.md`). If one
+changes, edit the spec and no model call is needed (from `triage-agent/`):
+
+```powershell
+..\.venv\Scripts\python -m casegen.build                       # rewrites cases/<id>/expected.json and review.md
+..\.venv\Scripts\python -m evals.run --rescore recordings\2026-12-15   # prints every count that changed
+..\.venv\Scripts\python -m evals.gates ..\results\agent\2026-12-15.json --write-baseline
+```
+
+`--rescore` rebuilds every request and requires its recorded hash: a changed prompt, tool text or evidence fails with
+"re-record". The hash covers the request only, so a change to the code that turns a response into an outcome
+(`answer.py`, `policy.py`, `metrics.py`) would show up in the git diff of the results, not in the check. The command
+prints every change it writes (counts, single runs, `by_case`) and records them in a `rescored` entry of
+`manifest.json`; the results stay `source: live`. The baseline is a separate, visible step: both diffs go into the same
+pull request, and until then CI fails on the mismatch. `--resume` refuses a run whose manifest says `complete`, so it
+does not rewrite finished results by accident.
 
 ### Where the agent was wrong
 
